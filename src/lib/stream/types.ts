@@ -1,0 +1,33 @@
+// NDJSON stream contract between /api/chat (+ /api/tool-calls/[id]) and the browser. Plan §5.2.
+// Shared by server (encode.ts) and client (parse.ts), so keep it free of server-only imports.
+
+export type StreamEvent =
+  | { type: "conversation"; id: string; title: string }
+  | { type: "text-delta"; messageId: string; delta: string }
+  | { type: "tool-start"; toolCallId: string; tool: string; input: unknown }
+  | { type: "tool-result"; toolCallId: string; ok: true; display: ToolDisplay }
+  | { type: "tool-error"; toolCallId: string; message: string; retryable: boolean }
+  | {
+      type: "approval-required";
+      toolCallId: string;
+      tool: string;
+      risk: "low" | "high";
+      summary: string;
+      input: unknown;
+    }
+  | { type: "model-fallback"; from: string; to: string } // from: gemini-3.8-flash to: gemini-3.6-flash
+  | { type: "reconnect-google" }
+  | { type: "error"; message: string; retryable: boolean }
+  | { type: "done"; messageId: string; status: "complete" | "interrupted" | "awaiting_approval" };
+
+export type ToolDisplay =
+  | {
+      kind: "events";
+      items: { title: string; start: string; end: string; location?: string; link?: string }[];
+    }
+  | { kind: "event-created"; id: string; link: string }
+  | { kind: "emails"; items: { id: string; from: string; subject: string; date: string }[] }
+  | { kind: "email"; from: string; subject: string; body: string }
+  | { kind: "draft-created"; id: string }
+  | { kind: "tasks"; items: { id: string; title: string; due?: string; status: string }[] }
+  | { kind: "discord-posted"; channel: string; messageId: string; timestamp: string };
