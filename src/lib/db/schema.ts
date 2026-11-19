@@ -1,5 +1,58 @@
-import "server-only";
+import { pgTable, pgEnum, text, uuid, jsonb, timestamp, index } from "drizzle-orm/pg-core";
+import { user } from "./auth-schema";
+import { id } from "zod/locales";
 
-// Better Auth tables (npx @better-auth/cli generate) + conversation, message, tool_call. Plan §4. Phase 1.
+export * from "./auth-schema";
 
-export {};
+export const approvalMode = pgEnum("approval_mode", ["ask", "smart", "allow_all"]);
+export const messageRole = pgEnum("message_role", ["user", "assistant"]);
+export const messageStatus = pgEnum("message_status", ["complete", "interrupted", "awaiting_approval"]);
+export const toolRisk = pgEnum("tool_risk", ["read", "low", "high"]);
+export const toolCallStatus = pgEnum("tool_call_status", ["pending_approval", "approved", "rejected", "running", "succeeded", "failed"]);
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+export const conversation = pgTable(
+    "conversation",
+    {
+     id: uuid("id").primaryKey().defaultRandom(),
+     userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+     title: text("title").notNull().default("New chat"),
+     approvalMode: approvalMode("approval_mode").notNull().default("ask"),
+     createdAt: createdAt(),
+     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+    },
+    (t) => [index("conversation_user_updated_idx").on(t.userId, t.updatedAt)],
+);
+
+export const message = pgTable(
+    "message",
+    {
+     id: uuid("id").primaryKey().defaultRandom(),
+     conversationId: uuid("conversation_id").notNull().references(() => conversation.id, {onDelete: "cascade" }),
+     role: messageRole("role").notNull(),
+     content: text("content").notNull().default(""),
+     status: messageStatus("status").notNull().default("complete"),
+     model: text("model"), // for fallback tracking to tag which Gemini model is being used
+     createdAt: createdAt(),
+    },
+    (t) => [index("message_conversation_idx").on(t.conversationId, t.createdAt)],
+);
+
+export const toolCall = pgTable(
+    "tool_call",
+    {
+     id: uuid("id").primaryKey().defaultRandom(),
+     messageId: uuid("message_id").notNull().references(() => message.id, { onDelete: "cascade" }),
+     conversationId: uuid("conversation_id").notNull().references(() => conversation.id, { onDelete: "cascade" }),
+     tool: text("tool").notNull(),
+     input: jsonb("input").notNull(),
+     risk: toolRisk("risk").notNull(),
+     status: toolCallStatus("status").notNull(),
+     display: jsonb("display"), // ToolDisplay, for re-rendering cards on reload
+     error: text("error"),
+     createdAt: createdAt(),
+     completedAt: timestamp("completed_at", { withTimezone: true }),
+    },
+    (t) => [index("tool_call_message_idx").on(t.messageId)],
+);
