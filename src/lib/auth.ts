@@ -14,11 +14,13 @@ export const auth = betterAuth({
             clientId: process.env.GOOGLE_CLIENT_ID!,
             clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
             accessType: "offline",
-            prompt: "consent",
+            prompt: "consent", // always asks for consent every sign-in
             scope: [
                 "https://www.googleapis.com/auth/calendar.events",
                 "https://www.googleapis.com/auth/gmail.readonly",
                 "https://www.googleapis.com/auth/gmail.compose",
+                // add draft/compose (search that up if redundant or what)
+                // add google tasks scope
             ],
         },
     },
