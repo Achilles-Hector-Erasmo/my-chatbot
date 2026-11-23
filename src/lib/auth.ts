@@ -20,6 +20,7 @@ export const auth = betterAuth({
                 "https://www.googleapis.com/auth/calendar.events",
                 "https://www.googleapis.com/auth/gmail.readonly",
                 "https://www.googleapis.com/auth/gmail.compose",
+                "https://www.googleapis.com/auth/tasks"
                 // add draft/compose (search that up if redundant or what)
                 // add google tasks scope
             ],
