@@ -1,6 +1,7 @@
 import { pgTable, pgEnum, text, uuid, jsonb, timestamp, index } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
-import { id } from "zod/locales"; // for later in env.ts
+import type { Part } from "@google/genai";
+// import { id } from "zod/locales"; // for env.ts connection for mcp/genAI spike
 
 export * from "./auth-schema";
 
@@ -31,7 +32,8 @@ export const message = pgTable(
      id: uuid("id").primaryKey().defaultRandom(),
      conversationId: uuid("conversation_id").notNull().references(() => conversation.id, {onDelete: "cascade" }),
      role: messageRole("role").notNull(),
-     content: text("content").notNull().default(""), // history.ts expects a message.parts column to keep Gemini's thoughtSignature, but the schema only has content: text
+     content: text("content").notNull().default(""), // display text contents
+     parts: jsonb("parts").$type<Part[]>(), // raw Gemini parts (keeps thoughtSignature) for history replay
      status: messageStatus("status").notNull().default("complete"),
      model: text("model"), // for fallback tracking to tag which Gemini model is being used
      createdAt: createdAt(),
