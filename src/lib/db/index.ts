@@ -1,10 +1,8 @@
 import "server-only";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { env } from "../env"; // to be removed
+import { env } from "../env";
 import * as schema from "./schema";
-
-// process.env.DATABASE_URL!
 
 // Pooled Neon URL for app traffic (migrations use the direct URL via drizzle.config.ts).
 const pool = new Pool({
