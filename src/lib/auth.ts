@@ -17,10 +17,12 @@ export const auth = betterAuth({
             accessType: "offline",
             prompt: "consent", // always asks for consent every sign-in
             scope: [
-                "https://www.googleapis.com/auth/calendar.events",
+                "https://www.googleapis.com/auth/calendar.events",                 // read + write events
+                "https://www.googleapis.com/auth/calendar.calendarlist.readonly",  // list_calendars
+                "https://www.googleapis.com/auth/calendar.events.freebusy",        // suggest_time
                 "https://www.googleapis.com/auth/gmail.readonly",
-                "https://www.googleapis.com/auth/gmail.compose", // also cover drafts (no drafts-only scope exists)
-                "https://www.googleapis.com/auth/tasks"
+                "https://www.googleapis.com/auth/gmail.compose",                   // drafts (Gmail MCP has no send tool)
+                "https://www.googleapis.com/auth/tasks",
             ],
         },
     },
