@@ -3,7 +3,9 @@
 ## Gemini
 - Key: personal AI studio project (free tier unavailable for school managed project)
 - Primary: gemini-3.8-flash ; Fallback: gemini-3.6-flash
-- Streaming works (scripts/spike-gemini.ts); first chunk ≈ ___ ms
+- 2026-11-25: new key from a different project (old key: 403, no free tier for its project)
+- gemini-3.6-flash streams: first chunk 25.5 s (one run, under load); gemini-3.8-flash: 503 high demand
+- Fallback model is used on 429 and 503 (confirmed in /api/chat)
 - Free tier: prompts may be used by Google for product training -> therefore use dummy data preferably
 
 ## Google Cloud (school project mcp-for-chatbot, number 190247844302)
@@ -15,8 +17,8 @@
 ## Hosted MCP servers (docs/mcp-tools-snapshot.json, 2026-11-24)
 | Server   | Endpoint                                  | tools/list | tools/call |
 |----------|-------------------------------------------|------------|------------|
-| Calendar | https://calendarmcp.googleapis.com/mcp/v1 | 200 (9)    | blocked: project not enrolled in Workspace Developer Preview |
-| Gmail    | https://gmailmcp.googleapis.com/mcp/v1    | 200 (23)   | blocked: same |
+| Calendar | https://calendarmcp.googleapis.com/mcp/v1 | 200 (9)    | works: list events |
+| Gmail    | https://gmailmcp.googleapis.com/mcp/v1    | 200 (23)   | works: list_labels |
 
 Calendar tools (by annotation):
 - read-only: list_events, get_event, list_calendars, suggest_time, search_events
@@ -36,7 +38,7 @@ Gmail tools (by annotation):
   enabled in addition to the regular API (Gmail MCP API was disabled → tools/list 403).
 - Calendar tools/list 403 fixed by adding calendarlist.readonly + events.freebusy.
 - tools/call requires the Cloud PROJECT to be enrolled in the Workspace Developer Preview
-  (enrollment is per account AND per project). Application submitted ___ (account + project).
+  (enrollment is per account AND per project). Application submitted 2026-11-24 (account + project). => Approved 2026-11-24.
 - Preview terms: no public apps / no users outside the school domain before GA; Google may use
   data sent through preview APIs → test data only.
 - Local Wi-Fi unstable (connect 63 ms → 1.6 s spikes, occasional timeouts); db pool fails in 10 s.
@@ -54,3 +56,19 @@ Gmail tools (by annotation):
 - Not allowed: delete_event; all Gmail label/trash/spam tools
 - Risk input for policy.ts: readOnlyHint → read_only; destructiveHint → high; other writes → low/high
 - Fallback if preview access fails: own Gmail/Calendar tools on the REST APIs (same pattern as tasks.ts)
+
+## Decision update (2026-11-24)
+- Developer Preview approved for project 190247844302 (email 2026-11-24); tools/call re-tested: works (list_events, list_labels, create_draft - check all of these again man)
+- Phase 3 plan (hybrid): one MCP client + registry, two kinds of server:
+  - hosted (Google): Calendar + Gmail via calendarmcp / gmailmcp, Google access token as Bearer
+  - own (/api/mcp): Tasks; Discord in Phase 4
+- Phase 3b (optional / mentor's call): own Calendar + Gmail tools on the REST APIs (same 6 scopes),
+  swapped in through the registry; the snapshot is the template for names and schemas.
+- Preview terms still apply: school-domain users only, test data only, APIs may change before GA.
+- Discord: no official MCP server; own discord_post via bot (Create Message, v10), allowed_mentions parse:[].
+- Tool errors return HTTP 200 + isError:true (e.g. create_draft "Invalid email address") →
+  agent loop must check isError and hand the text back to the model.
+- Results include structuredContent (JSON) → use it for cards instead of parsing text.
+- list_events: default window now→+7 days; timestamps without Z / offset.
+- ~4–6 s per spike request (includes DB + token lookups; not broken down) → reuse one MCP connection per turn in Phase 3.
+
