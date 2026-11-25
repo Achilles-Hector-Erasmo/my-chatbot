@@ -1,7 +1,27 @@
-// POST /api/mcp: our Productivity MCP server (Tasks + Discord). Plan §9b step 3.4. Phase 3.
-// Keep this file thin: check x-internal-secret (401 otherwise), read the user's Google token
-// from Authorization, then hand off to createServer() in @/mcp-server and
-// WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined }) (stateless).
-export async function POST() {
-  return Response.json({ error: "Not implemented" }, { status: 501 });
+// POST /api/mcp: our Productivity MCP server. Plan §9b step 3.4. Phase 3.
+// Only our own backend may call it: x-internal-secret must match, and Authorization carries the user's Google token.
+import { timingSafeEqual } from "node:crypto";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { env } from "@/lib/env";
+import { createServer } from "@/mcp-server";
+
+function validSecret(given: string | null) {
+  const a = Buffer.from(given ?? "");
+  const b = Buffer.from(env.INTERNAL_MCP_SECRET);
+  return a.length === b.length && timingSafeEqual(a, b); // same time whether 1 or all characters are wrong
+}
+
+export async function POST(request: Request) {
+  const googleToken = request.headers.get("authorization")?.replace(/^Bearer /i, "");
+  if (!validSecret(request.headers.get("x-internal-secret")) || !googleToken) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const server = createServer({ googleToken });
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined, // stateless: every request stands alone (works on serverless)
+    enableJsonResponse: true,
+  });
+  await server.connect(transport);
+  return transport.handleRequest(request);
 }
