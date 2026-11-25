@@ -4,18 +4,22 @@
 import { Suspense } from "react";
 import { requireUser } from "@/lib/session";
 import { SignOutButton } from "@/components/auth/SignOutButton";
+import { ConversationList } from "@/components/chat/ConversationList";
+import { NewChatButton } from "@/components/chat/NewChatButton";
 
 export default function ChatLayout({ children }: LayoutProps<"/">) {
   return (
-    <div className="flex flex-1">
-      <aside aria-label="Conversations" className="hidden w-64 border-r md:block">
-        {/* TODO: conversation list, New chat, ModePicker */
+    <div className="flex h-dvh overflow-hidden">
+      <aside aria-label="Conversations" className="hidden w-64 shrink-0 border-r md:flex">
+          <NewChatButton />
+          <Suspense fallback={null}>
+            <ConversationList />
+          </Suspense>
           <Suspense fallback={null}>
             <CurrentUser />
           </Suspense>
-        }
       </aside>
-      <main className="flex flex-1 flex-col">{children}</main>
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
     </div>
   );
 }
