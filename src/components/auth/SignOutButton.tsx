@@ -1,17 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 
 export function SignOutButton() {
-    const router = useRouter();
     return (
-        <button 
-        className="text-sm underline" 
-        onClick={async () => { 
+        <button
+        className="self-start text-sm underline"
+        onClick={async () => {
             await authClient.signOut();
-            router.push("/sign-in");
-            router.refresh();
+            // Full load on purpose: clears chat state that Cache Components keeps alive.
+            // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full load intended
+            window.location.assign("/sign-in");
         }}
         >
             Sign out

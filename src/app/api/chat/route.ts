@@ -1,5 +1,78 @@
-// POST /api/chat  { conversationId?, text } → NDJSON stream of StreamEvent. Plan §5.1, §5.3. Phase 2.
-// TODO: export const maxDuration = 60; requireUser(); runAgentLoop(); encode with @/lib/stream/encode.
-export async function POST() {
-  return Response.json({ error: "Not implemented" }, { status: 501 });
+// POST /api/chat  { conversationId?, text, timeZone? } → NDJSON stream of StreamEvent. Plan §5.1, §5.3. Phase 2.
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { message } from "@/lib/db/schema";
+import { createConversation, getConversation, listMessages, touchConversation } from "@/lib/db/queries";
+import { runAgentLoop } from "@/lib/ai/agent-loop";
+import { toGeminiContents } from "@/lib/ai/history";
+import { buildSystemPrompt } from "@/lib/ai/system-prompt";
+import { getUser } from "@/lib/session";
+import { NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
+
+export const maxDuration = 60;
+
+const Body = z.object({
+  conversationId: z.uuid().optional(),
+  text: z.string().trim().min(1).max(4000),
+  timeZone: z.string().max(64).optional(),
+});
+
+function safeTimeZone(tz: string | undefined) {
+  try {
+    if (tz) {
+      new Intl.DateTimeFormat("en-US", { timeZone: tz }); // throws on an unknown zone
+      return tz;
+    }
+  } catch {}
+  return "Asia/Manila";
+}
+
+export async function POST(request: Request) {
+  const user = await getUser();
+  if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+
+  const parsed = Body.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return Response.json({ error: z.prettifyError(parsed.error) }, { status: 400 });
+  const { conversationId, text, timeZone } = parsed.data;
+
+  // An existing conversation must belong to this user; otherwise it "doesn't exist" (FR-3).
+  let convo = conversationId ? await getConversation(user.id, conversationId) : null;
+  if (conversationId && !convo) return Response.json({ error: "Not found" }, { status: 404 });
+  const isNew = !convo;
+  convo ??= await createConversation(user.id, text.slice(0, 60));
+  const { id, title } = convo;
+
+  await db.insert(message).values({ conversationId: id, role: "user", content: text });
+  const history = await listMessages(id);
+  const assistantId = crypto.randomUUID();
+
+  const body = ndjsonStream(async (send) => {
+    if (isNew) send({ type: "conversation", id, title });
+
+    const result = await runAgentLoop({
+      contents: toGeminiContents(history),
+      systemInstruction: buildSystemPrompt({ userName: user.name, timeZone: safeTimeZone(timeZone) }),
+      messageId: assistantId,
+      send,
+      signal: request.signal, // fires when the browser aborts (Stop button / closed tab)
+    });
+
+    if (result.text || result.parts.length) {
+      await db.insert(message).values({
+        id: assistantId,
+        conversationId: id,
+        role: "assistant",
+        content: result.text,
+        parts: result.parts,
+        status: result.status,
+        model: result.model,
+      });
+    }
+    await touchConversation(id);
+
+    if (result.error) send({ type: "error", ...result.error });
+    send({ type: "done", messageId: assistantId, status: result.status });
+  });
+
+  return new Response(body, { headers: NDJSON_HEADERS });
 }
