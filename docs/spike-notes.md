@@ -58,7 +58,7 @@ Gmail tools (by annotation):
 - Fallback if preview access fails: own Gmail/Calendar tools on the REST APIs (same pattern as tasks.ts)
 
 ## Decision update (2026-11-24)
-- Developer Preview approved for project 190247844302 (email 2026-11-24); tools/call re-tested: works (list_events, list_labels, create_draft - check all of these again man)
+- Developer Preview approved for project 190247844302 (email 2026-11-24); tools/call re-tested: works (list_events, list_labels); create_draft not confirmed yet, test in Phase 3
 - Phase 3 plan (hybrid): one MCP client + registry, two kinds of server:
   - hosted (Google): Calendar + Gmail via calendarmcp / gmailmcp, Google access token as Bearer
   - own (/api/mcp): Tasks; Discord in Phase 4
