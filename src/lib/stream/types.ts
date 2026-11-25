@@ -5,7 +5,7 @@ export type StreamEvent =
   | { type: "conversation"; id: string; title: string }
   | { type: "text-delta"; messageId: string; delta: string }
   | { type: "tool-start"; toolCallId: string; tool: string; input: unknown }
-  | { type: "tool-result"; toolCallId: string; ok: true; display: ToolDisplay }
+  | { type: "tool-result"; toolCallId: string; ok: true; display: ToolDisplay | null }
   | { type: "tool-error"; toolCallId: string; message: string; retryable: boolean }
   | {
       type: "approval-required";
