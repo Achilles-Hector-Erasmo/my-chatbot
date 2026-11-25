@@ -10,14 +10,15 @@ import { NewChatButton } from "@/components/chat/NewChatButton";
 export default function ChatLayout({ children }: LayoutProps<"/">) {
   return (
     <div className="flex h-dvh overflow-hidden">
-      <aside aria-label="Conversations" className="hidden w-64 shrink-0 border-r md:flex">
-          <NewChatButton />
-          <Suspense fallback={null}>
-            <ConversationList />
-          </Suspense>
-          <Suspense fallback={null}>
-            <CurrentUser />
-          </Suspense>
+      <aside aria-label="Conversations" className="hidden w-64 shrink-0 flex-col border-r md:flex">
+        {/* Fallback is the same height, so the button doesn't jump when the account loads */}
+        <Suspense fallback={<div className="h-20 shrink-0 border-b" />}>
+          <CurrentUser />
+        </Suspense>
+        <NewChatButton />
+        <Suspense fallback={null}>
+          <ConversationList />
+        </Suspense>
       </aside>
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
     </div>
@@ -27,7 +28,7 @@ export default function ChatLayout({ children }: LayoutProps<"/">) {
 async function CurrentUser() {
   const user = await requireUser();
   return (
-    <div className="flex flex-col gap-1 p-4 text-sm">
+    <div className="flex h-20 shrink-0 flex-col justify-center gap-1 border-b px-4 text-sm">
       <p className="truncate">{user.email}</p>
       <SignOutButton />
     </div>

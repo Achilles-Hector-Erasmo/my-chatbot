@@ -5,7 +5,7 @@ import { authClient } from "@/lib/auth-client";
 export function SignOutButton() {
     return (
         <button
-        className="text-sm underline"
+        className="self-start text-sm underline"
         onClick={async () => {
             await authClient.signOut();
             // Full load on purpose: clears chat state that Cache Components keeps alive.
