@@ -6,6 +6,7 @@ import { readEvents } from "@/lib/stream/parse";
 import { Composer } from "./Composer";
 import { notifyConversationsChanged } from "./ConversationLinks";
 import { MessageList, type ChatMessage } from "./MessageList";
+import type { ToolItem } from "./ToolCard";
 
 type Props = { conversationId?: string; initialMessages: ChatMessage[] };
 
@@ -29,9 +30,22 @@ export function ChatView({ conversationId, initialMessages }: Props) {
       { id: draftId, role: "assistant", content: "", status: "streaming" },
     ]);
 
-    // Update the draft bubble, or remove it if no text ever arrived.
+    const updateDraft = (change: (draft: ChatMessage) => ChatMessage) =>
+      setMessages((m) => m.map((msg) => (msg.id === draftId ? change(msg) : msg)));
+
+    const updateTool = (id: string, patch: Partial<ToolItem>) =>
+      updateDraft((d) => ({ ...d, tools: d.tools?.map((t) => (t.id === id ? { ...t, ...patch } : t)) }));
+
+    // Finish the draft bubble, or remove it if nothing ever arrived. Tools still running were cut off.
     const settle = (patch: Partial<ChatMessage>) =>
-      setMessages((m) => m.flatMap((msg) => (msg.id !== draftId ? [msg] : msg.content ? [{ ...msg, ...patch }] : [])));
+      setMessages((m) =>
+        m.flatMap((msg) => {
+          if (msg.id !== draftId) return [msg];
+          if (!msg.content && !msg.tools?.length) return [];
+          const tools = msg.tools?.map((t) => (t.status === "running" ? { ...t, status: "failed" as const, error: "Stopped." } : t));
+          return [{ ...msg, ...patch, tools }];
+        }),
+      );
 
     try {
       const res = await fetch("/api/chat", {
@@ -63,7 +77,22 @@ export function ChatView({ conversationId, initialMessages }: Props) {
             notifyConversationsChanged();
             break;
           case "text-delta":
-            setMessages((m) => m.map((msg) => (msg.id === draftId ? { ...msg, content: msg.content + event.delta } : msg)));
+            updateDraft((d) => ({ ...d, content: d.content + event.delta }));
+            break;
+          case "tool-start":
+            updateDraft((d) => ({
+              ...d,
+              tools: [...(d.tools ?? []), { id: event.toolCallId, tool: event.tool, status: "running", display: null }],
+            }));
+            break;
+          case "tool-result":
+            updateTool(event.toolCallId, { status: "succeeded", display: event.display });
+            break;
+          case "tool-error":
+            updateTool(event.toolCallId, { status: "failed", error: event.message });
+            break;
+          case "reconnect-google":
+            setNotice("Google access expired. Sign out and sign in again to use Calendar, Gmail and Tasks.");
             break;
           case "model-fallback":
             setNotice(`The primary model was busy, so ${event.to} answered.`);
