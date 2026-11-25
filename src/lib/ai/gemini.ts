@@ -14,6 +14,7 @@ export type ModelStream = {
 };
 
 export const isRateLimited = (e: unknown) => e instanceof ApiError && e.status === 429;
+export const isOverloaded = (e: unknown) => e instanceof ApiError && e.status === 503;
 
 // Starts a stream and waits for its FIRST chunk, so a 429 surfaces here (before any text reach the user).
 async function start(model: string, { contents, systemInstruction, signal }: StreamArgs) {
@@ -40,7 +41,7 @@ export async function openModelStream(args: StreamArgs): Promise<ModelStream> {
     try {
         return { model: env.GEMINI_MODEL_PRIMARY, chunks: await start(env.GEMINI_MODEL_PRIMARY, args) };
     } catch (e) {
-        if (!isRateLimited(e)) throw e;
+        if (!isRateLimited(e) && !isOverloaded(e)) throw e;
         return {
             model: env.GEMINI_MODEL_FALLBACK,
             fellBackFrom: env.GEMINI_MODEL_PRIMARY,
