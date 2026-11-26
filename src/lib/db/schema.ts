@@ -1,6 +1,7 @@
 import { pgTable, pgEnum, text, uuid, jsonb, timestamp, index } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
 import type { Part } from "@google/genai";
+import type { ToolDisplay } from "../stream/types";
 // import { id } from "zod/locales"; // for env.ts connection for mcp/genAI spike
 
 export * from "./auth-schema";
@@ -51,7 +52,7 @@ export const toolCall = pgTable(
      input: jsonb("input").notNull(),
      risk: toolRisk("risk").notNull(),
      status: toolCallStatus("status").notNull(),
-     display: jsonb("display"), // ToolDisplay, for re-rendering cards on reload
+     display: jsonb("display").$type<ToolDisplay>(), // ToolDisplay, for re-rendering cards on reload
      error: text("error"),
      createdAt: createdAt(),
      completedAt: timestamp("completed_at", { withTimezone: true }),

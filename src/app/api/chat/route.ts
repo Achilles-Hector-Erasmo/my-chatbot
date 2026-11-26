@@ -1,11 +1,14 @@
-// POST /api/chat  { conversationId?, text, timeZone? } → NDJSON stream of StreamEvent. Plan §5.1, §5.3. Phase 2.
+// POST /api/chat  { conversationId?, text, timeZone? } → NDJSON stream of StreamEvent. Plan §5.1, §5.3. Phase 3.
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { message } from "@/lib/db/schema";
-import { createConversation, getConversation, listMessages, touchConversation } from "@/lib/db/queries";
+import { createConversation, getConversation, listMessages, saveAssistantTurn, touchConversation } from "@/lib/db/queries";
 import { runAgentLoop } from "@/lib/ai/agent-loop";
 import { toGeminiContents } from "@/lib/ai/history";
 import { buildSystemPrompt } from "@/lib/ai/system-prompt";
+import { getGoogleToken } from "@/lib/google";
+import { createMcpSession } from "@/lib/mcp/client";
+import { loadTools } from "@/lib/mcp/registry";
 import { getUser } from "@/lib/session";
 import { NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
 
@@ -45,28 +48,29 @@ export async function POST(request: Request) {
   await db.insert(message).values({ conversationId: id, role: "user", content: text });
   const history = await listMessages(id);
   const assistantId = crypto.randomUUID();
+  const googleToken = await getGoogleToken(user.id);
 
   const body = ndjsonStream(async (send) => {
     if (isNew) send({ type: "conversation", id, title });
+    if (!googleToken) send({ type: "reconnect-google" }); // chat still works, just without tools
+
+    const session = googleToken ? createMcpSession(googleToken) : null;
+    const tools = session ? await loadTools(session) : [];
 
     const result = await runAgentLoop({
       contents: toGeminiContents(history),
-      systemInstruction: buildSystemPrompt({ userName: user.name, timeZone: safeTimeZone(timeZone) }),
+      systemInstruction: buildSystemPrompt({ userName: user.name, timeZone: safeTimeZone(timeZone), hasTools: tools.length > 0 }),
       messageId: assistantId,
       send,
       signal: request.signal, // fires when the browser aborts (Stop button / closed tab)
+      session,
+      tools,
     });
+    await session?.close();
 
-    if (result.text || result.parts.length) {
-      await db.insert(message).values({
-        id: assistantId,
-        conversationId: id,
-        role: "assistant",
-        content: result.text,
-        parts: result.parts,
-        status: result.status,
-        model: result.model,
-      });
+    if (result.text || result.parts.length || result.toolCalls.length) {
+      const { text: content, parts, status, model, toolCalls } = result;
+      await saveAssistantTurn({ id: assistantId, conversationId: id, role: "assistant", content, parts, status, model }, toolCalls);
     }
     await touchConversation(id);
 

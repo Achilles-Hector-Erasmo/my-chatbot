@@ -39,8 +39,8 @@ const schema = z.object ({
     // Phase 3: MCP servers (Google ones have defaults in .env.example)
     GOOGLE_CALENDAR_MCP_URL: required(z.url()),
     GOOGLE_GMAIL_MCP_URL: required(z.url()),
-    OUR_MCP_URL: optional(z.url()),
-    INTERNAL_MCP_SECRET: optional(z.string().min(32)),
+    OUR_MCP_URL: required(z.url()),
+    INTERNAL_MCP_SECRET: required(z.string().min(32)),
 
     // Phase 4: Discord
     DISCORD_BOT_TOKEN: optional(z.string()),

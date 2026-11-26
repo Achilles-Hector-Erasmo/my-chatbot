@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { db } from "./index";
-import { conversation, message } from "./schema";
+import { conversation, message, toolCall } from "./schema";
 
 // Data access for chat. Conversation lookups always filter by userId, so nobody can reach another user's data (FR-3).
 
@@ -33,6 +33,34 @@ export function listMessages(conversationId: string) {
     .from(message)
     .where(eq(message.conversationId, conversationId))
     .orderBy(asc(message.createdAt));
+}
+
+/** Tool calls of a conversation, for the cards on reload. Only call after getConversation() confirmed ownership. */
+export function listToolCalls(conversationId: string) {
+  return db
+    .select({
+      id: toolCall.id,
+      messageId: toolCall.messageId,
+      tool: toolCall.tool,
+      status: toolCall.status,
+      display: toolCall.display,
+      error: toolCall.error,
+    })
+    .from(toolCall)
+    .where(eq(toolCall.conversationId, conversationId))
+    .orderBy(asc(toolCall.createdAt));
+}
+
+type NewMessage = typeof message.$inferInsert & { id: string };
+type NewToolCall = Omit<typeof toolCall.$inferInsert, "messageId" | "conversationId">;
+
+/** Saves the assistant message and its tool calls together (both or neither). */
+export async function saveAssistantTurn(msg: NewMessage, calls: NewToolCall[]) {
+  await db.transaction(async (tx) => {
+    await tx.insert(message).values(msg);
+    if (calls.length === 0) return;
+    await tx.insert(toolCall).values(calls.map((c) => ({ ...c, messageId: msg.id, conversationId: msg.conversationId })));
+  });
 }
 
 export async function touchConversation(id: string) {

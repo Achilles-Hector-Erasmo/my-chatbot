@@ -1,12 +1,14 @@
 "use client";
-// Renders messages (tool cards arrive in Phase 3). aria-live so screen readers hear new replies (Accessibility NFR).
+// Renders messages and their tool cards. aria-live so screen readers hear new replies (Accessibility NFR).
 import { useEffect, useRef } from "react";
+import { ToolCard, type ToolItem } from "./ToolCard";
 
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
   status: "complete" | "interrupted" | "awaiting_approval" | "streaming";
+  tools?: ToolItem[];
 };
 
 export function MessageList({ messages }: { messages: ChatMessage[] }) {
@@ -30,6 +32,7 @@ export function MessageList({ messages }: { messages: ChatMessage[] }) {
               : "max-w-[80%] self-start whitespace-pre-wrap"
           }
         >
+          {m.tools?.map((t) => <ToolCard key={t.id} {...t} />)}
           {m.content || (m.status === "streaming" ? "…" : "")}
           {m.status === "interrupted" && <span className="ml-2 text-xs opacity-60">(stopped)</span>}
         </div>
