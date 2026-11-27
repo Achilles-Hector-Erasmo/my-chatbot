@@ -1,5 +1,6 @@
 import "server-only";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { resolvePending } from "../ai/pending";
 import { db } from "./index";
 import { conversation, message, toolCall } from "./schema";
 
@@ -42,6 +43,8 @@ export function listToolCalls(conversationId: string) {
       id: toolCall.id,
       messageId: toolCall.messageId,
       tool: toolCall.tool,
+      input: toolCall.input,
+      risk: toolCall.risk,
       status: toolCall.status,
       display: toolCall.display,
       error: toolCall.error,
@@ -54,13 +57,56 @@ export function listToolCalls(conversationId: string) {
 type NewMessage = typeof message.$inferInsert & { id: string };
 type NewToolCall = Omit<typeof toolCall.$inferInsert, "messageId" | "conversationId">;
 
-/** Saves the assistant message and its tool calls together (both or neither). */
+/**
+ * Saves the assistant message and its new tool calls together (both or neither).
+ * The first save inserts the message; after an approval the same turn is saved again, which updates it (upsert).
+ */
 export async function saveAssistantTurn(msg: NewMessage, calls: NewToolCall[]) {
   await db.transaction(async (tx) => {
-    await tx.insert(message).values(msg);
+    const { content, parts, status, model } = msg;
+    await tx.insert(message).values(msg).onConflictDoUpdate({ target: message.id, set: { content, parts, status, model } });
     if (calls.length === 0) return;
     await tx.insert(toolCall).values(calls.map((c) => ({ ...c, messageId: msg.id, conversationId: msg.conversationId })));
   });
+}
+
+/**
+ * Takes a tool call that waits for approval: approve → "running", reject → "rejected".
+ * One UPDATE with every condition in its WHERE, so a double click or a second tab can never run it twice,
+ * and only the user's own tool calls match. null = not found, not theirs, or already decided.
+ */
+export async function claimToolCall(userId: string, id: string, decision: "approve" | "reject") {
+  const owned = db.select({ id: conversation.id }).from(conversation).where(eq(conversation.userId, userId));
+  const [row] = await db
+    .update(toolCall)
+    .set(decision === "approve" ? { status: "running" } : { status: "rejected", error: "Rejected.", completedAt: new Date() })
+    .where(and(eq(toolCall.id, id), eq(toolCall.status, "pending_approval"), inArray(toolCall.conversationId, owned)))
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * Saves a decided tool call and puts its result into the paused turn, in one transaction.
+ * FOR UPDATE locks the message row, so two decisions finishing at once can't overwrite each other's parts.
+ */
+export async function settleToolCall(call: typeof toolCall.$inferSelect, response: Record<string, unknown>) {
+  return db.transaction(async (tx) => {
+    const { status, display, error, completedAt } = call;
+    await tx.update(toolCall).set({ status, display, error, completedAt }).where(eq(toolCall.id, call.id));
+    const [msg] = await tx.select().from(message).where(eq(message.id, call.messageId)).for("update");
+    if (!msg) return null; // the conversation was deleted meanwhile
+    const parts = resolvePending(msg.parts ?? [], call.id, response);
+    await tx.update(message).set({ parts }).where(eq(message.id, msg.id));
+    return { ...msg, parts };
+  });
+}
+
+/** A new user message cancels approvals still waiting: approving later, out of context, would be risky. */
+export async function expirePendingToolCalls(conversationId: string) {
+  await db
+    .update(toolCall)
+    .set({ status: "rejected", error: "Skipped: a new message was sent.", completedAt: new Date() })
+    .where(and(eq(toolCall.conversationId, conversationId), eq(toolCall.status, "pending_approval")));
 }
 
 export async function touchConversation(id: string) {
