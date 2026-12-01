@@ -4,11 +4,11 @@ import type { McpSession, ServerName } from "./client";
 
 // Server list (hosted Calendar, hosted Gmail, ours), tool allowlist, MCP schema → Gemini functionDeclarations. Phase 3.
 // Which tools Gemini may see (allowlist) and which server each one lives on.
-// Anything not listed here (delete_event, create_draft, label_*, …) is never shown to Gemini and never called.
+// Anything not listed here (delete_event, update_event, label_*, …) is never shown to Gemini and never called.
 // Phase 4: write tools are listed too. They only run after policy.ts says so (agent-loop.ts asks it every time).
 const ALLOWED: Record<ServerName, string[]> = {
-  calendar: ["list_events", "get_event", "search_events", "list_calendars", "suggest_time"],
-  gmail: ["search_threads", "get_thread", "get_message"],
+  calendar: ["list_events", "get_event", "search_events", "list_calendars", "suggest_time", "create_event"],
+  gmail: ["search_threads", "get_thread", "get_message", "create_draft"],
   productivity: ["tasks_list", "tasks_create", "tasks_complete"],
 };
 const SERVERS = Object.keys(ALLOWED) as ServerName[];

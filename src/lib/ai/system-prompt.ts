@@ -25,7 +25,8 @@ export function buildSystemPrompt({ userName, timeZone, hasTools, now = new Date
     hasTools
       ? [
           "Use the tools to read the user's Google Calendar, Gmail and Google Tasks instead of guessing.",
-          "You can also create tasks and mark tasks as completed. You can't create, change, send or delete anything else yet: say so if asked.",
+          "You can also create tasks, mark tasks as completed, create calendar events and create Gmail drafts. Drafts are never sent: the user sends them from Gmail.",
+          "You can't change, send or delete anything else: say so if asked. Only invite guests to an event if the user named them.",
           "Some actions need the user's approval. If a tool result says it is waiting for approval, tell the user to approve or reject the card; never claim it is done before a result confirms it.",
         ].join(" ")
       : "The user's calendar, email and tasks are unavailable right now. If asked about them, say so plainly instead of guessing.",

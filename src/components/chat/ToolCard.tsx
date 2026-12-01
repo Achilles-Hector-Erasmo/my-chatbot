@@ -6,6 +6,7 @@ import { EmailList } from "./cards/EmailList";
 import { EmailView } from "./cards/EmailView";
 import { EventList } from "./cards/EventList";
 import { TaskList } from "./cards/TaskList";
+import { DraftCreated } from "./cards/DraftCreated";
 import { ConfirmCard, type Decision } from "./ConfirmCard";
 
 export type ToolItem = {
@@ -31,6 +32,8 @@ const LABELS: Record<string, string> = {
   tasks_list: "Tasks",
   tasks_create: "Create task",
   tasks_complete: "Complete task",
+  create_event: "Create event",
+  create_draft: "Create Gmail draft",
 };
 
 export function ToolCard({ tool, status, display, error, approval, busy, onDecide }: Props) {
@@ -64,7 +67,9 @@ function Card({ display }: { display: ToolDisplay }) {
       return <EmailView {...display} />;
     case "tasks":
       return <TaskList {...display} />;
+    case "draft-created":
+      return <DraftCreated {...display} />;
     default:
-      return null; // event-created, draft-created, discord-posted: later in Phase 4
+      return null; // discord-posted: later in Phase 4
   }
 }
