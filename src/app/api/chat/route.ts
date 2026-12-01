@@ -1,8 +1,9 @@
 // POST /api/chat  { conversationId?, text, timeZone? } → NDJSON stream of StreamEvent. Plan §5.1, §5.3. Phase 3.
 // Phase 4: the turn may pause for an approval; /api/tool-calls/[id] continues it.
+// approvalMode (+ confirmAllowAll) is used only when this message starts a new chat; later changes go through PATCH.
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { message } from "@/lib/db/schema";
+import { approvalMode, message } from "@/lib/db/schema";
 import {
   createConversation,
   expirePendingToolCalls,
@@ -22,11 +23,15 @@ import { NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
 
 export const maxDuration = 60;
 
-const Body = z.object({
-  conversationId: z.uuid().optional(),
-  text: z.string().trim().min(1).max(4000),
-  timeZone: z.string().max(64).optional(),
-});
+const Body = z
+  .object({
+    conversationId: z.uuid().optional(),
+    text: z.string().trim().min(1).max(4000),
+    timeZone: z.string().max(64).optional(),
+    approvalMode: z.enum(approvalMode.enumValues).optional(),
+    confirmAllowAll: z.literal(true).optional(), // the UI sends it only after the warning dialog
+  })
+  .refine((b) => b.approvalMode !== "allow_all" || b.confirmAllowAll, "allow_all needs confirmAllowAll: true.");
 
 export async function POST(request: Request) {
   const user = await getUser();
@@ -34,13 +39,13 @@ export async function POST(request: Request) {
 
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: z.prettifyError(parsed.error) }, { status: 400 });
-  const { conversationId, text, timeZone } = parsed.data;
+  const { conversationId, text, timeZone, approvalMode: mode } = parsed.data;
 
   // An existing conversation must belong to this user; otherwise it "doesn't exist" (FR-3).
   let convo = conversationId ? await getConversation(user.id, conversationId) : null;
   if (conversationId && !convo) return Response.json({ error: "Not found" }, { status: 404 });
   const isNew = !convo;
-  convo ??= await createConversation(user.id, text.slice(0, 60));
+  convo ??= await createConversation(user.id, text.slice(0, 60), mode);
   const { id, title } = convo;
 
   if (!isNew) await expirePendingToolCalls(id); // cards nobody decided on are skipped, not run later
