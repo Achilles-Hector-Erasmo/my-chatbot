@@ -2,79 +2,108 @@ import "server-only";
 import type { Content, FunctionCall, FunctionDeclaration, Part } from "@google/genai";
 import type { toolCall } from "../db/schema";
 import type { McpSession } from "../mcp/client";
-import { toDisplay } from "../mcp/display";
+import { summarizeCall, toDisplay } from "../mcp/display";
+import { classifyRisk, needsApproval, type ApprovalMode } from "../mcp/policy";
 import { serverOf } from "../mcp/registry";
 import type { Send } from "../stream/encode";
 import { isOverloaded, isRateLimited, openModelStream } from "./gemini";
 import { appendParts, turnToContents } from "./history";
+import { pendingResponse } from "./pending";
 
 // The agent loop, plan §5.3: ask the model → run the tools it asks for → give it the results → repeat.
-// Phase 3: read-only tools, no approvals. Never mcpToTool() / automatic function calling.
+// Phase 4: before a tool runs, the policy decides whether the user must approve it first. If so, the turn pauses.
+// Never mcpToTool() / automatic function calling.
 const MAX_TOOL_STEPS = 5;
 const MAX_OUTPUT_CHARS = 20_000; // keeps one huge result from filling the model's context
 
-type LoopArgs = {
-  contents: Content[];
-  systemInstruction: string;
-  messageId: string;
-  send: Send;
-  signal: AbortSignal;
+export type ToolCallRecord = Omit<typeof toolCall.$inferInsert, "messageId" | "conversationId">;
+
+/** What a tool needs to run: used by the loop, and by /api/tool-calls/[id] after an approval. */
+export type ToolContext = {
   session: McpSession | null;
   tools: FunctionDeclaration[];
+  send: Send;
+  signal: AbortSignal;
 };
 
-type ToolCallRecord = Omit<typeof toolCall.$inferInsert, "messageId" | "conversationId">;
+type LoopArgs = ToolContext & {
+  contents: Content[]; // the conversation before this turn
+  systemInstruction: string;
+  messageId: string;
+  mode: ApprovalMode;
+  resume?: { parts: Part[]; text: string; model: string | null }; // continue a paused turn instead of starting one
+};
 
 export type TurnResult = {
-  status: "complete" | "interrupted";
-  parts: Part[];
+  status: "complete" | "interrupted" | "awaiting_approval";
+  parts: Part[]; // the whole turn, including what came before a resume
   text: string;
   model: string | null;
-  toolCalls: ToolCallRecord[];
+  toolCalls: ToolCallRecord[]; // only the new ones
   error?: { message: string; retryable: boolean };
 };
 
+/** Runs one tool through MCP and reports it on the stream. Fills in the record; returns what Gemini gets back. */
+export async function executeTool(ctx: ToolContext, record: ToolCallRecord): Promise<Record<string, unknown>> {
+  const { session, tools, send, signal } = ctx;
+  const { id, tool } = record;
+  const input = record.input as Record<string, unknown>;
+  record.status = "running";
+  send({ type: "tool-start", toolCallId: id!, tool, input });
+
+  let response: Record<string, unknown>;
+  try {
+    const server = tools.some((t) => t.name === tool) ? serverOf(tool) : undefined;
+    if (!session || !server) throw new Error(`Unknown tool: ${tool}`);
+
+    const result = await session.callTool(server, tool, input, signal);
+    const resultText = result.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+    if (result.isError) throw new Error(resultText || "The tool reported an error."); // MCP: HTTP 200 + isError
+
+    const output = result.structuredContent ?? parseJson(resultText);
+    const json = JSON.stringify(output);
+    response = { output: json.length > MAX_OUTPUT_CHARS ? `${json.slice(0, MAX_OUTPUT_CHARS)}… (cut off)` : output };
+    record.status = "succeeded";
+    record.display = toDisplay(tool, output);
+    send({ type: "tool-result", toolCallId: id!, ok: true, display: record.display });
+  } catch (e) {
+    const message = signal.aborted ? "Stopped." : (e instanceof Error ? e.message : String(e)).slice(0, 500);
+    record.status = "failed";
+    record.error = message;
+    if (!signal.aborted) console.error(`[tool ${tool}]`, message);
+    if ((e as { code?: number }).code === 401 || message.includes("HTTP 401")) send({ type: "reconnect-google" });
+    send({ type: "tool-error", toolCallId: id!, message, retryable: true });
+    response = { error: message }; // the model reads this and can explain it or try something else
+  }
+  record.completedAt = new Date();
+  return response;
+}
+
 export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
-  const { contents, systemInstruction, messageId, send, signal, session, tools } = args;
-  const parts: Part[] = []; // the whole turn: model parts and tool results, in order
+  const { contents, systemInstruction, messageId, mode, resume, ...ctx } = args;
+  const { send, signal, tools } = ctx;
+  const parts: Part[] = [...(resume?.parts ?? [])]; // the whole turn: model parts and tool results, in order
   const toolCalls: ToolCallRecord[] = [];
   let step: Part[] = []; // what the model produced in the current step
-  let text = "";
-  let model: string | null = null;
+  let text = resume?.text ?? "";
+  let model = resume?.model ?? null;
 
-  async function runTool(call: FunctionCall): Promise<Part> {
-    const id = crypto.randomUUID();
+  async function handleCall(call: FunctionCall): Promise<Part> {
     const tool = call.name ?? "";
     const input = call.args ?? {};
-    const record: ToolCallRecord = { id, tool, input, risk: "read_only", status: "running", createdAt: new Date() };
+    const risk = classifyRisk(tool, input);
+    const record: ToolCallRecord = { id: crypto.randomUUID(), tool, input, risk, status: "running", createdAt: new Date() };
     toolCalls.push(record);
-    send({ type: "tool-start", toolCallId: id, tool, input });
 
     let response: Record<string, unknown>;
-    try {
-      const server = tools.some((t) => t.name === tool) ? serverOf(tool) : undefined;
-      if (!session || !server) throw new Error(`Unknown tool: ${tool}`);
-
-      const result = await session.callTool(server, tool, input, signal);
-      const resultText = result.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
-      if (result.isError) throw new Error(resultText || "The tool reported an error."); // MCP: HTTP 200 + isError
-
-      const output = result.structuredContent ?? parseJson(resultText);
-      const json = JSON.stringify(output);
-      response = { output: json.length > MAX_OUTPUT_CHARS ? `${json.slice(0, MAX_OUTPUT_CHARS)}… (cut off)` : output };
-      record.status = "succeeded";
-      record.display = toDisplay(tool, output);
-      send({ type: "tool-result", toolCallId: id, ok: true, display: record.display });
-    } catch (e) {
-      const message = signal.aborted ? "Stopped." : (e instanceof Error ? e.message : String(e)).slice(0, 500);
-      record.status = "failed";
-      record.error = message;
-      if (!signal.aborted) console.error(`[tool ${tool}]`, message);
-      if ((e as { code?: number }).code === 401 || message.includes("HTTP 401")) send({ type: "reconnect-google" });
-      send({ type: "tool-error", toolCallId: id, message, retryable: true });
-      response = { error: message }; // the model reads this and can explain it or try something else
+    const known = tools.some((t) => t.name === tool); // unknown tools fail in executeTool, no card for them
+    if (known && risk !== "read_only" && needsApproval(mode, risk)) {
+      record.status = "pending_approval";
+      send({ type: "approval-required", toolCallId: record.id!, tool, risk, summary: summarizeCall(tool, input), input });
+      response = pendingResponse(record.id!);
+    } else {
+      response = await executeTool(ctx, record);
     }
-    record.completedAt = new Date();
     return { functionResponse: { id: call.id, name: tool, response } };
   }
 
@@ -112,13 +141,22 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
         return { status: "complete", parts, text, model, toolCalls };
       }
 
-      const results = await Promise.all(calls.map(runTool));
+      const results = await Promise.all(calls.map(handleCall));
       signal.throwIfAborted();
       parts.push(...step, ...results); // a call and its result are saved together: Gemini needs both
       step = [];
+
+      // Something waits for the user: stop here. /api/tool-calls/[id] continues the turn after the decision.
+      if (toolCalls.some((t) => t.status === "pending_approval")) {
+        return { status: "awaiting_approval", parts, text, model, toolCalls };
+      }
     }
   } catch (e) {
     parts.push(...step.filter((p) => !p.functionCall));
+    for (const t of toolCalls) {
+      // Their calls were just dropped from the turn, so they can never be approved: close them.
+      if (t.status === "pending_approval") Object.assign(t, { status: "rejected", error: "Stopped.", completedAt: new Date() });
+    }
     const result = { status: "interrupted" as const, parts, text, model, toolCalls };
     if (signal.aborted) return result; // user pressed Stop: not an error
     console.error("[agent loop]", e);

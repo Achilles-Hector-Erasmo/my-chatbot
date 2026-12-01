@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toDisplay } from "./display";
+import { summarizeCall, toDisplay } from "./display";
 
 // Tool output comes from outside (Google preview APIs, and emails anyone can send), so treat it as untrusted.
 describe("toDisplay", () => {
@@ -39,8 +39,31 @@ describe("toDisplay", () => {
     expect(display?.kind === "email" && display.body.length).toBe(2000);
   });
 
+  it("shows a created or completed task with the tasks card", () => {
+    const task = { id: "t1", title: "Finish README", due: "2026-11-27", status: "needsAction" };
+    expect(toDisplay("tasks_create", { task })).toEqual({ kind: "tasks", items: [task] });
+    expect(toDisplay("tasks_complete", {})).toBeNull(); // no task in the output: status line only
+  });
+
   it("returns no card for tools without one", () => {
     expect(toDisplay("list_calendars", { calendars: [] })).toBeNull();
     expect(toDisplay("delete_event", {})).toBeNull();
+  });
+});
+
+// The text on an approval card. Gemini wrote the input, so expect anything.
+describe("summarizeCall", () => {
+  it.each([
+    ["tasks_create", { title: "Finish README", due: "2026-11-27" }, 'Create the task "Finish README", due 2026-11-27'],
+    ["tasks_create", { title: "Call mom" }, 'Create the task "Call mom"'],
+    ["tasks_create", { title: 42 }, 'Create the task ""'], // wrong type: shown empty, not crashed
+    ["tasks_complete", { taskId: "abc" }, "Mark a task as completed"],
+    ["some_new_tool", {}, "Run some_new_tool"],
+  ])("%s %j → %s", (tool, input, expected) => {
+    expect(summarizeCall(tool, input)).toBe(expected);
+  });
+
+  it("cuts very long titles", () => {
+    expect(summarizeCall("tasks_create", { title: "x".repeat(500) }).length).toBeLessThan(230);
   });
 });
