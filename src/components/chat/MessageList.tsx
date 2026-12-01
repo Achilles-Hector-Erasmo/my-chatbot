@@ -1,6 +1,7 @@
 "use client";
 // Renders messages and their tool cards. aria-live so screen readers hear new replies (Accessibility NFR).
 import { useEffect, useRef } from "react";
+import type { Decision } from "./ConfirmCard";
 import { ToolCard, type ToolItem } from "./ToolCard";
 
 export type ChatMessage = {
@@ -11,7 +12,13 @@ export type ChatMessage = {
   tools?: ToolItem[];
 };
 
-export function MessageList({ messages }: { messages: ChatMessage[] }) {
+type Props = {
+  messages: ChatMessage[];
+  busy: boolean; // a reply is streaming: approval buttons wait until it's done
+  onDecide: (messageId: string, toolCallId: string, decision: Decision) => void;
+};
+
+export function MessageList({ messages, busy, onDecide }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
@@ -32,7 +39,9 @@ export function MessageList({ messages }: { messages: ChatMessage[] }) {
               : "max-w-[80%] self-start whitespace-pre-wrap"
           }
         >
-          {m.tools?.map((t) => <ToolCard key={t.id} {...t} />)}
+          {m.tools?.map((t) => (
+            <ToolCard key={t.id} {...t} busy={busy} onDecide={(decision) => onDecide(m.id, t.id, decision)} />
+          ))}
           {m.content || (m.status === "streaming" ? "…" : "")}
           {m.status === "interrupted" && <span className="ml-2 text-xs opacity-60">(stopped)</span>}
         </div>

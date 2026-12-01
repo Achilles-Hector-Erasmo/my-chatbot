@@ -3,7 +3,9 @@ import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { ChatView } from "@/components/chat/ChatView";
+import type { ToolItem } from "@/components/chat/ToolCard";
 import { getConversation, listMessages, listToolCalls } from "@/lib/db/queries";
+import { summarizeCall } from "@/lib/mcp/display";
 import { requireUser } from "@/lib/session";
 
 export default function ConversationPage(props: PageProps<"/c/[id]">) {
@@ -32,16 +34,19 @@ async function Conversation({ params }: { params: PageProps<"/c/[id]">["params"]
         role: r.role,
         content: r.content,
         status: r.status,
-        tools: calls
-          .filter((c) => c.messageId === r.id)
-          .map(({ id, tool, status, display, error }) => ({
-            id,
-            tool,
-            status: status === "succeeded" ? ("succeeded" as const) : ("failed" as const),
-            display,
-            error,
-          })),
+        tools: calls.filter((c) => c.messageId === r.id).map(toToolItem),
       }))}
     />
   );
+}
+
+type ToolCallRow = Awaited<ReturnType<typeof listToolCalls>>[number];
+
+/** A saved tool call → what the card shows. A call still waiting for approval gets its Approve / Reject card back. */
+function toToolItem({ id, tool, input, risk, status, display, error }: ToolCallRow): ToolItem {
+  if (status === "pending_approval" && risk !== "read_only") {
+    const summary = summarizeCall(tool, input as Record<string, unknown>);
+    return { id, tool, status, display, approval: { risk, summary, input } };
+  }
+  return { id, tool, status: status === "succeeded" ? "succeeded" : "failed", display, error };
 }
