@@ -2,13 +2,14 @@ import "server-only";
 import type { ToolDisplay } from "../stream/types";
 
 // Tool output (structuredContent) → ToolDisplay for the FR-10 cards. null = no card, just the status line. Phase 3.
-// summarizeCall: the one-line text on an approval card. Phase 4 (tasks: 4c, calendar event + Gmail draft: 4e).
+// summarizeCall: the one-line text on an approval card. Phase 4 (tasks: 4c, calendar event + Gmail draft: 4e, Discord: 4f).
 // Every field is optional: this data comes from preview APIs, so a missing field must not crash the chat.
 type When = { date?: string; dateTime?: string };
 type GEvent = { summary?: string; start?: When; end?: When; location?: string; htmlLink?: string };
 type GMessage = { id?: string; sender?: string; subject?: string; date?: string; snippet?: string; plaintextBody?: string };
 type GTask = { id: string; title: string; due?: string; status: string };
 type GDraft = { toRecipients?: string[]; subject?: string; viewUrl?: string };
+type Post = { channel?: string; messageId?: string; timestamp?: string }; // from our own discord.ts
 
 const when = (w?: When) => w?.dateTime ?? w?.date ?? "";
 const httpsOnly = (url?: string) => (url?.startsWith("https://") ? url : undefined); // never javascript: links
@@ -52,6 +53,10 @@ export function toDisplay(tool: string, output: unknown): ToolDisplay | null {
       const d = o as GDraft;
       return { kind: "draft-created", to: d.toRecipients ?? [], subject: d.subject || "(no subject)", link: httpsOnly(d.viewUrl) };
     }
+    case "discord_post": {
+      const p = o as Post;
+      return { kind: "discord-posted", channel: p.channel ?? "", messageId: p.messageId ?? "", timestamp: p.timestamp ?? "" };
+    }
     case "tasks_list":
       return { kind: "tasks", items: (o.tasks ?? []).map(task) };
     case "tasks_create":
@@ -89,6 +94,8 @@ export function summarizeCall(tool: string, input: Record<string, unknown>): str
       const to = emails(input.to);
       return `Create a Gmail draft${to.length ? ` to ${people(to)}` : ""}: "${text(input.subject) || "(no subject)"}" (not sent)`;
     }
+    case "discord_post": // the full text is under "Exact details" on the card
+      return `Post in #${text(input.channel)} on Discord: "${text(input.text)}"`;
     default:
       return `Run ${tool}`;
   }
