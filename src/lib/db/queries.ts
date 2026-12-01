@@ -4,6 +4,8 @@ import { resolvePending } from "../ai/pending";
 import { db } from "./index";
 import { conversation, message, toolCall } from "./schema";
 
+type ApprovalModeValue = (typeof conversation.$inferInsert)["approvalMode"];
+
 // Data access for chat. Conversation lookups always filter by userId, so nobody can reach another user's data (FR-3).
 
 export function listConversations(userId: string) {
@@ -22,8 +24,9 @@ export async function getConversation(userId: string, id: string) {
   return row ?? null;
 }
 
-export async function createConversation(userId: string, title: string) {
-  const [row] = await db.insert(conversation).values({ userId, title }).returning();
+/** approvalMode: the mode picked before the first message; the database default ("ask") if none. */
+export async function createConversation(userId: string, title: string, approvalMode?: ApprovalModeValue) {
+  const [row] = await db.insert(conversation).values({ userId, title, approvalMode }).returning();
   return row;
 }
 
@@ -107,6 +110,20 @@ export async function expirePendingToolCalls(conversationId: string) {
     .update(toolCall)
     .set({ status: "rejected", error: "Skipped: a new message was sent.", completedAt: new Date() })
     .where(and(eq(toolCall.conversationId, conversationId), eq(toolCall.status, "pending_approval")));
+}
+
+/** Renames a conversation or changes its approval mode. null = not found, or not this user's (FR-3). */
+export async function updateConversation(
+  userId: string,
+  id: string,
+  changes: Pick<typeof conversation.$inferInsert, "title" | "approvalMode">,
+) {
+  const [row] = await db
+    .update(conversation)
+    .set(changes) // undefined fields are left as they are
+    .where(and(eq(conversation.id, id), eq(conversation.userId, userId)))
+    .returning({ id: conversation.id, title: conversation.title, approvalMode: conversation.approvalMode });
+  return row ?? null;
 }
 
 export async function touchConversation(id: string) {

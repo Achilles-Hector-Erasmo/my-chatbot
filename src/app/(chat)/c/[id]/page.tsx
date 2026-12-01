@@ -29,6 +29,7 @@ async function Conversation({ params }: { params: PageProps<"/c/[id]">["params"]
     <ChatView
       key={convo.id}
       conversationId={convo.id}
+      initialMode={convo.approvalMode}
       initialMessages={rows.map((r) => ({
         id: r.id,
         role: r.role,

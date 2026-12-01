@@ -1,16 +1,19 @@
 "use client";
 // One conversation's client state: POST a request, apply its NDJSON events, Stop = abort the fetch.
 // Two requests stream into a message: /api/chat (a new reply) and /api/tool-calls/[id] (a paused reply continues).
+// Phase 4: the approval-mode dropdown under the message box. A new chat sends its mode with the first message.
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import type { ApprovalMode } from "@/lib/mcp/policy";
 import { readEvents } from "@/lib/stream/parse";
 import { Composer } from "./Composer";
 import type { Decision } from "./ConfirmCard";
 import { notifyConversationsChanged } from "./ConversationLinks";
 import { MessageList, type ChatMessage } from "./MessageList";
+import { ModePicker } from "./ModePicker";
 import type { ToolItem } from "./ToolCard";
 
-type Props = { conversationId?: string; initialMessages: ChatMessage[] };
+type Props = { conversationId?: string; initialMessages: ChatMessage[]; initialMode?: ApprovalMode };
 
 // The server skips approvals nobody decided on once a new message is sent (expirePendingToolCalls). Show the same.
 const skipPending = (msg: ChatMessage): ChatMessage => ({
@@ -20,12 +23,14 @@ const skipPending = (msg: ChatMessage): ChatMessage => ({
   ),
 });
 
-export function ChatView({ conversationId, initialMessages }: Props) {
+export function ChatView({ conversationId, initialMessages, initialMode = "ask" }: Props) {
   const router = useRouter();
   const [messages, setMessages] = useState(initialMessages);
   const [streaming, setStreaming] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const conversationRef = useRef(conversationId);
+  const [convoId, setConvoId] = useState(conversationId);
+  const [mode, setMode] = useState(initialMode);
+  const [savingMode, setSavingMode] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   /** POSTs to url and applies the streamed events to one assistant message: targetId. */
@@ -75,7 +80,7 @@ export function ChatView({ conversationId, initialMessages }: Props) {
       for await (const event of readEvents(res)) {
         switch (event.type) {
           case "conversation":
-            conversationRef.current = event.id;
+            setConvoId(event.id);
             // URL updates without a reload (skipped if the user already moved to another page)
             if (window.location.pathname === "/") window.history.replaceState(null, "", `/c/${event.id}`);
             notifyConversationsChanged();
@@ -143,7 +148,30 @@ export function ChatView({ conversationId, initialMessages }: Props) {
       { id: crypto.randomUUID(), role: "user", content: text, status: "complete" },
       { id: draftId, role: "assistant", content: "", status: "streaming" },
     ]);
-    return stream("/api/chat", { conversationId: conversationRef.current, text }, draftId);
+    // approvalMode only counts when this message creates the chat; afterwards changeMode() saves it.
+    const confirmAllowAll = mode === "allow_all" ? true : undefined;
+    return stream("/api/chat", { conversationId: convoId, text, approvalMode: mode, confirmAllowAll }, draftId);
+  }
+
+  async function changeMode(next: ApprovalMode) {
+    if (!convoId) {
+      setMode(next); // no chat yet: the mode goes along with the first message
+      return;
+    }
+    setSavingMode(true);
+    try {
+      const res = await fetch(`/api/conversations/${convoId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ approvalMode: next, confirmAllowAll: next === "allow_all" ? true : undefined }),
+      });
+      if (!res.ok) throw new Error(`Couldn't change the approval mode (${res.status}).`);
+      setMode(next);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Couldn't change the approval mode.");
+    } finally {
+      setSavingMode(false);
+    }
   }
 
   function decide(messageId: string, toolCallId: string, decision: Decision) {
@@ -159,6 +187,9 @@ export function ChatView({ conversationId, initialMessages }: Props) {
         </p>
       )}
       <Composer streaming={streaming} onSend={send} onStop={() => abortRef.current?.abort()} />
+      <div className="flex justify-end px-4 pb-2">
+        <ModePicker mode={mode} disabled={savingMode} onChange={changeMode} />
+      </div>
     </div>
   );
 }
