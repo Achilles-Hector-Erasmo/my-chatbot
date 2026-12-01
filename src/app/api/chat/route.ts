@@ -1,8 +1,16 @@
 // POST /api/chat  { conversationId?, text, timeZone? } → NDJSON stream of StreamEvent. Plan §5.1, §5.3. Phase 3.
+// Phase 4: the turn may pause for an approval; /api/tool-calls/[id] continues it.
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { message } from "@/lib/db/schema";
-import { createConversation, getConversation, listMessages, saveAssistantTurn, touchConversation } from "@/lib/db/queries";
+import {
+  createConversation,
+  expirePendingToolCalls,
+  getConversation,
+  listMessages,
+  saveAssistantTurn,
+  touchConversation,
+} from "@/lib/db/queries";
 import { runAgentLoop } from "@/lib/ai/agent-loop";
 import { toGeminiContents } from "@/lib/ai/history";
 import { buildSystemPrompt } from "@/lib/ai/system-prompt";
@@ -20,16 +28,6 @@ const Body = z.object({
   timeZone: z.string().max(64).optional(),
 });
 
-function safeTimeZone(tz: string | undefined) {
-  try {
-    if (tz) {
-      new Intl.DateTimeFormat("en-US", { timeZone: tz }); // throws on an unknown zone
-      return tz;
-    }
-  } catch {}
-  return "Asia/Manila";
-}
-
 export async function POST(request: Request) {
   const user = await getUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
@@ -45,6 +43,7 @@ export async function POST(request: Request) {
   convo ??= await createConversation(user.id, text.slice(0, 60));
   const { id, title } = convo;
 
+  if (!isNew) await expirePendingToolCalls(id); // cards nobody decided on are skipped, not run later
   await db.insert(message).values({ conversationId: id, role: "user", content: text });
   const history = await listMessages(id);
   const assistantId = crypto.randomUUID();
@@ -59,8 +58,9 @@ export async function POST(request: Request) {
 
     const result = await runAgentLoop({
       contents: toGeminiContents(history),
-      systemInstruction: buildSystemPrompt({ userName: user.name, timeZone: safeTimeZone(timeZone), hasTools: tools.length > 0 }),
+      systemInstruction: buildSystemPrompt({ userName: user.name, timeZone, hasTools: tools.length > 0 }),
       messageId: assistantId,
+      mode: convo.approvalMode,
       send,
       signal: request.signal, // fires when the browser aborts (Stop button / closed tab)
       session,

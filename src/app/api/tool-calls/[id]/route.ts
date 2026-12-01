@@ -1,7 +1,93 @@
-// POST /api/tool-calls/[id]  { decision: "approve" | "reject" } → NDJSON stream. Plan §5.3 step 6. Phase 4.
-// Approve runs the input STORED on the server, never one sent by the browser.
-// Atomic: UPDATE … WHERE status = 'awaiting_approval' AND user_id = … RETURNING (404 if no row).
-export async function POST(_request: Request, ctx: RouteContext<"/api/tool-calls/[id]">) {
+// POST /api/tool-calls/[id]  { decision: "approve" | "reject", timeZone? } → NDJSON stream. Plan §5.3 step 6. Phase 4.
+// Approve runs the input STORED on the server, never one sent by the browser. Then the paused turn continues.
+import { z } from "zod";
+import { executeTool, runAgentLoop } from "@/lib/ai/agent-loop";
+import { toGeminiContents } from "@/lib/ai/history";
+import { hasPending } from "@/lib/ai/pending";
+import { buildSystemPrompt } from "@/lib/ai/system-prompt";
+import {
+  claimToolCall,
+  getConversation,
+  listMessages,
+  saveAssistantTurn,
+  settleToolCall,
+  touchConversation,
+} from "@/lib/db/queries";
+import { getGoogleToken } from "@/lib/google";
+import { createMcpSession } from "@/lib/mcp/client";
+import { loadTools } from "@/lib/mcp/registry";
+import { getUser } from "@/lib/session";
+import { NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
+
+export const maxDuration = 60;
+
+const Body = z.object({
+  decision: z.enum(["approve", "reject"]),
+  timeZone: z.string().max(64).optional(),
+});
+
+export async function POST(request: Request, ctx: RouteContext<"/api/tool-calls/[id]">) {
+  const user = await getUser();
+  if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+
+  const parsed = Body.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return Response.json({ error: z.prettifyError(parsed.error) }, { status: 400 });
+  const { decision, timeZone } = parsed.data;
+
+  // Atomic: only the user's own call, and only while it still waits. A second click gets 404.
   const { id } = await ctx.params;
-  return Response.json({ error: "Not implemented", id }, { status: 501 });
+  const call = z.uuid().safeParse(id).success ? await claimToolCall(user.id, id, decision) : null;
+  const convo = call && (await getConversation(user.id, call.conversationId));
+  if (!call || !convo) return Response.json({ error: "Not found" }, { status: 404 });
+
+  const googleToken = await getGoogleToken(user.id);
+
+  const body = ndjsonStream(async (send) => {
+    if (!googleToken) send({ type: "reconnect-google" });
+    const session = googleToken ? createMcpSession(googleToken) : null;
+    const tools = session ? await loadTools(session) : [];
+    const toolCtx = { session, tools, send, signal: request.signal };
+
+    try {
+      // 1. Run the stored call (or don't), and put its result where the placeholder was.
+      let response: Record<string, unknown>;
+      if (decision === "approve") {
+        response = await executeTool(toolCtx, call);
+      } else {
+        send({ type: "tool-error", toolCallId: call.id, message: "Rejected.", retryable: false });
+        response = { error: "The user rejected this action, so it did not run. Don't retry it unless they ask." };
+      }
+      const turn = await settleToolCall(call, response);
+      if (!turn) return; // conversation deleted meanwhile
+
+      // 2. Another card of this turn still waits: the turn continues after that decision.
+      if (hasPending(turn.parts ?? [])) {
+        send({ type: "done", messageId: turn.id, status: "awaiting_approval" });
+        return;
+      }
+
+      // 3. Continue the paused turn: Gemini reads the results and answers (or asks for more tools).
+      const history = await listMessages(convo.id);
+      const before = history.slice(0, history.findIndex((m) => m.id === turn.id));
+      const result = await runAgentLoop({
+        ...toolCtx,
+        contents: toGeminiContents(before),
+        systemInstruction: buildSystemPrompt({ userName: user.name, timeZone, hasTools: tools.length > 0 }),
+        messageId: turn.id,
+        mode: convo.approvalMode,
+        resume: { parts: turn.parts ?? [], text: turn.content, model: turn.model },
+      });
+
+      const { text: content, parts, status, model, toolCalls } = result;
+      await saveAssistantTurn({ id: turn.id, conversationId: convo.id, role: "assistant", content, parts, status, model }, toolCalls);
+      await touchConversation(convo.id);
+
+      if (result.error) send({ type: "error", ...result.error });
+      send({ type: "done", messageId: turn.id, status: result.status });
+    } finally {
+      await session?.close();
+    }
+  });
+
+  return new Response(body, { headers: NDJSON_HEADERS });
 }
