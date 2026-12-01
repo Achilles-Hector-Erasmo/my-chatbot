@@ -1,14 +1,24 @@
 "use client";
-// One conversation's client state: POST /api/chat, apply NDJSON events, Stop = abort the fetch.
+// One conversation's client state: POST a request, apply its NDJSON events, Stop = abort the fetch.
+// Two requests stream into a message: /api/chat (a new reply) and /api/tool-calls/[id] (a paused reply continues).
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { readEvents } from "@/lib/stream/parse";
 import { Composer } from "./Composer";
+import type { Decision } from "./ConfirmCard";
 import { notifyConversationsChanged } from "./ConversationLinks";
 import { MessageList, type ChatMessage } from "./MessageList";
 import type { ToolItem } from "./ToolCard";
 
 type Props = { conversationId?: string; initialMessages: ChatMessage[] };
+
+// The server skips approvals nobody decided on once a new message is sent (expirePendingToolCalls). Show the same.
+const skipPending = (msg: ChatMessage): ChatMessage => ({
+  ...msg,
+  tools: msg.tools?.map((t) =>
+    t.status === "pending_approval" ? { ...t, status: "failed", error: "Skipped: a new message was sent." } : t,
+  ),
+});
 
 export function ChatView({ conversationId, initialMessages }: Props) {
   const router = useRouter();
@@ -18,45 +28,39 @@ export function ChatView({ conversationId, initialMessages }: Props) {
   const conversationRef = useRef(conversationId);
   const abortRef = useRef<AbortController | null>(null);
 
-  async function send(text: string) {
-    const draftId = `draft-${Date.now()}`;
+  /** POSTs to url and applies the streamed events to one assistant message: targetId. */
+  async function stream(url: string, body: Record<string, unknown>, targetId: string) {
     const controller = new AbortController();
     abortRef.current = controller;
     setNotice(null);
     setStreaming(true);
-    setMessages((m) => [
-      ...m,
-      { id: crypto.randomUUID(), role: "user", content: text, status: "complete" },
-      { id: draftId, role: "assistant", content: "", status: "streaming" },
-    ]);
+    let settled = false;
 
-    const updateDraft = (change: (draft: ChatMessage) => ChatMessage) =>
-      setMessages((m) => m.map((msg) => (msg.id === draftId ? change(msg) : msg)));
+    const update = (change: (target: ChatMessage) => ChatMessage) =>
+      setMessages((m) => m.map((msg) => (msg.id === targetId ? change(msg) : msg)));
 
     const updateTool = (id: string, patch: Partial<ToolItem>) =>
-      updateDraft((d) => ({ ...d, tools: d.tools?.map((t) => (t.id === id ? { ...t, ...patch } : t)) }));
+      update((t) => ({ ...t, tools: t.tools?.map((tool) => (tool.id === id ? { ...tool, ...patch } : tool)) }));
 
-    // Finish the draft bubble, or remove it if nothing ever arrived. Tools still running were cut off.
-    const settle = (patch: Partial<ChatMessage>) =>
+    // Finish the message, or remove it if nothing ever arrived. Tools still running were cut off.
+    const settle = (patch: Partial<ChatMessage>) => {
+      settled = true;
       setMessages((m) =>
         m.flatMap((msg) => {
-          if (msg.id !== draftId) return [msg];
+          if (msg.id !== targetId) return [msg];
           if (!msg.content && !msg.tools?.length) return [];
           const tools = msg.tools?.map((t) => (t.status === "running" ? { ...t, status: "failed" as const, error: "Stopped." } : t));
           return [{ ...msg, ...patch, tools }];
         }),
       );
+    };
 
     try {
-      const res = await fetch("/api/chat", {
+      const res = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         signal: controller.signal,
-        body: JSON.stringify({
-          conversationId: conversationRef.current,
-          text,
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        }),
+        body: JSON.stringify({ ...body, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
       });
       if (res.status === 401) {
         setNotice("Your session expired. Please sign in again.");
@@ -64,8 +68,8 @@ export function ChatView({ conversationId, initialMessages }: Props) {
         return;
       }
       if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new Error(body?.error ?? `Request failed (${res.status})`);
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error ?? `Request failed (${res.status})`);
       }
 
       for await (const event of readEvents(res)) {
@@ -77,12 +81,29 @@ export function ChatView({ conversationId, initialMessages }: Props) {
             notifyConversationsChanged();
             break;
           case "text-delta":
-            updateDraft((d) => ({ ...d, content: d.content + event.delta }));
+            update((t) => ({ ...t, content: t.content + event.delta }));
             break;
-          case "tool-start":
-            updateDraft((d) => ({
-              ...d,
-              tools: [...(d.tools ?? []), { id: event.toolCallId, tool: event.tool, status: "running", display: null }],
+          case "tool-start": // a new call, or an approved card that now runs
+            update((t) => ({
+              ...t,
+              tools: t.tools?.some((tool) => tool.id === event.toolCallId)
+                ? t.tools.map((tool) => (tool.id === event.toolCallId ? { ...tool, status: "running" } : tool))
+                : [...(t.tools ?? []), { id: event.toolCallId, tool: event.tool, status: "running", display: null }],
+            }));
+            break;
+          case "approval-required":
+            update((t) => ({
+              ...t,
+              tools: [
+                ...(t.tools ?? []),
+                {
+                  id: event.toolCallId,
+                  tool: event.tool,
+                  status: "pending_approval",
+                  display: null,
+                  approval: { risk: event.risk, summary: event.summary, input: event.input },
+                },
+              ],
             }));
             break;
           case "tool-result":
@@ -108,16 +129,30 @@ export function ChatView({ conversationId, initialMessages }: Props) {
     } catch (e) {
       if (!controller.signal.aborted) setNotice(e instanceof Error ? e.message : "Something went wrong.");
     } finally {
-      settle({ status: "interrupted" }); // no-op if "done" already settled it
+      if (!settled) settle({ status: "interrupted" });
       setStreaming(false);
       abortRef.current = null;
       notifyConversationsChanged(); // newest conversation moves to the top of the sidebar
     }
   }
 
+  function send(text: string) {
+    const draftId = `draft-${Date.now()}`;
+    setMessages((m) => [
+      ...m.map(skipPending),
+      { id: crypto.randomUUID(), role: "user", content: text, status: "complete" },
+      { id: draftId, role: "assistant", content: "", status: "streaming" },
+    ]);
+    return stream("/api/chat", { conversationId: conversationRef.current, text }, draftId);
+  }
+
+  function decide(messageId: string, toolCallId: string, decision: Decision) {
+    return stream(`/api/tool-calls/${toolCallId}`, { decision }, messageId);
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <MessageList messages={messages} />
+      <MessageList messages={messages} busy={streaming} onDecide={decide} />
       {notice && (
         <p role="status" className="px-4 pb-1 text-sm text-amber-600">
           {notice}
