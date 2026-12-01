@@ -58,7 +58,7 @@ export async function POST(request: Request) {
     if (isNew) send({ type: "conversation", id, title });
     if (!googleToken) send({ type: "reconnect-google" }); // chat still works, just without tools
 
-    const session = googleToken ? createMcpSession(googleToken) : null;
+    const session = googleToken ? createMcpSession(googleToken, user.name) : null;
     const tools = session ? await loadTools(session) : [];
 
     const result = await runAgentLoop({

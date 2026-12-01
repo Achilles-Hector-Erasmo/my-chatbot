@@ -9,7 +9,7 @@ import type { McpSession, ServerName } from "./client";
 const ALLOWED: Record<ServerName, string[]> = {
   calendar: ["list_events", "get_event", "search_events", "list_calendars", "suggest_time", "create_event"],
   gmail: ["search_threads", "get_thread", "get_message", "create_draft"],
-  productivity: ["tasks_list", "tasks_create", "tasks_complete"],
+  productivity: ["tasks_list", "tasks_create", "tasks_complete", "discord_post"],
 };
 const SERVERS = Object.keys(ALLOWED) as ServerName[];
 

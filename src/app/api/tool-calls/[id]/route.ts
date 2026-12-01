@@ -44,7 +44,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/tool-calls/
 
   const body = ndjsonStream(async (send) => {
     if (!googleToken) send({ type: "reconnect-google" });
-    const session = googleToken ? createMcpSession(googleToken) : null;
+    const session = googleToken ? createMcpSession(googleToken, user.name) : null;
     const tools = session ? await loadTools(session) : [];
     const toolCtx = { session, tools, send, signal: request.signal };
 

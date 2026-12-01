@@ -14,22 +14,26 @@ export type ServerName = keyof typeof SERVER_URLS;
 
 const TIMEOUT = { timeout: 15_000 };
 
-async function connect(server: ServerName, googleToken: string) {
+async function connect(server: ServerName, googleToken: string, userName: string) {
   const headers: Record<string, string> = { Authorization: `Bearer ${googleToken}` };
-  if (server === "productivity") headers["x-internal-secret"] = env.INTERNAL_MCP_SECRET; // never sent to Google
+  if (server === "productivity") {
+    // Only for our own server, never sent to Google.
+    headers["x-internal-secret"] = env.INTERNAL_MCP_SECRET;
+    headers["x-user-name"] = encodeURIComponent(userName); // for the Discord footer; headers only allow plain ASCII ("José" → "Jos%C3%A9")
+  }
 
   const client = new Client({ name: "my-chatbot", version: "0.1.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(SERVER_URLS[server]), { requestInit: { headers } }), TIMEOUT);
   return client;
 }
 
-export function createMcpSession(googleToken: string) {
+export function createMcpSession(googleToken: string, userName: string) {
   const clients = new Map<ServerName, Promise<Client>>();
 
   function get(server: ServerName) {
     let client = clients.get(server);
     if (!client) {
-      client = connect(server, googleToken);
+      client = connect(server, googleToken, userName);
       client.catch(() => clients.delete(server)); // a failed connect may be tried again
       clients.set(server, client);
     }
