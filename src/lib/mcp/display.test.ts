@@ -45,6 +45,20 @@ describe("toDisplay", () => {
     expect(toDisplay("tasks_complete", {})).toBeNull(); // no task in the output: status line only
   });
 
+  it("shows a created event with the events card, and a draft with its own card", () => {
+    const created = { summary: "Focus time", start: { dateTime: "2026-12-02T14:00:00+08:00" }, htmlLink: "javascript:alert(1)" };
+    expect(toDisplay("create_event", created)).toMatchObject({ kind: "events", items: [{ title: "Focus time", link: undefined }] });
+
+    const draft = { toRecipients: ["ann@example.com"], subject: "Invoice", viewUrl: "https://mail.google.com/mail/#drafts/d1" };
+    expect(toDisplay("create_draft", draft)).toEqual({
+      kind: "draft-created",
+      to: ["ann@example.com"],
+      subject: "Invoice",
+      link: "https://mail.google.com/mail/#drafts/d1",
+    });
+    expect(toDisplay("create_draft", {})).toEqual({ kind: "draft-created", to: [], subject: "(no subject)", link: undefined });
+  });
+
   it("returns no card for tools without one", () => {
     expect(toDisplay("list_calendars", { calendars: [] })).toBeNull();
     expect(toDisplay("delete_event", {})).toBeNull();
@@ -59,6 +73,28 @@ describe("summarizeCall", () => {
     ["tasks_create", { title: 42 }, 'Create the task ""'], // wrong type: shown empty, not crashed
     ["tasks_complete", { taskId: "abc" }, "Mark a task as completed"],
     ["some_new_tool", {}, "Run some_new_tool"],
+    [
+      "create_event",
+      { summary: "Focus time", startTime: "2026-12-02T14:00:00", endTime: "2026-12-02T15:00:00" },
+      'Create the event "Focus time", 2026-12-02 14:00 to 2026-12-02 15:00',
+    ],
+    [
+      "create_event",
+      { summary: "Sync", startTime: "2026-12-02T09:00:00", endTime: "2026-12-02T09:30:00", attendees: [{ email: "ann@example.com" }] },
+      'Create the event "Sync", 2026-12-02 09:00 to 2026-12-02 09:30, and invite ann@example.com',
+    ],
+    [
+      "create_event",
+      {
+        summary: "All hands",
+        startTime: "2026-12-03",
+        endTime: "2026-12-04",
+        attendeeEmails: ["a@example.com", "b@example.com", "c@example.com", "d@example.com"],
+      },
+      'Create the event "All hands", 2026-12-03 to 2026-12-04, and invite a@example.com, b@example.com, c@example.com and 1 more',
+    ],
+    ["create_draft", { to: ["ann@example.com"], subject: "Invoice" }, 'Create a Gmail draft to ann@example.com: "Invoice" (not sent)'],
+    ["create_draft", { body: "Hi" }, 'Create a Gmail draft: "(no subject)" (not sent)'],
   ])("%s %j → %s", (tool, input, expected) => {
     expect(summarizeCall(tool, input)).toBe(expected);
   });

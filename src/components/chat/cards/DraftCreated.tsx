@@ -1,6 +1,17 @@
-// FR-10 result card for ToolDisplay kind "draft-created" (see @/lib/stream/types).
+// FR-10 result card for ToolDisplay kind "draft-created" (see @/lib/stream/types). Phase 4.
+// A draft is never sent from here: the user reviews and sends it in Gmail.
 import type { ToolDisplay } from "@/lib/stream/types";
 
-export function DraftCreated(_props: Extract<ToolDisplay, { kind: "draft-created" }>) {
-  return null;
+export function DraftCreated({ to, subject, link }: Extract<ToolDisplay, { kind: "draft-created" }>) {
+  return (
+    <div>
+      <p className="font-medium">{subject}</p>
+      <p className="opacity-70">{to.length ? `To ${to.join(", ")}` : "No recipients yet"} · draft, not sent</p>
+      {link && (
+        <a href={link} target="_blank" rel="noreferrer" className="underline">
+          Open in Gmail
+        </a>
+      )}
+    </div>
+  );
 }

@@ -25,9 +25,8 @@ export type ToolDisplay =
       kind: "events";
       items: { title: string; start: string; end: string; location?: string; link?: string }[];
     }
-  | { kind: "event-created"; id: string; link: string }
   | { kind: "emails"; items: { id: string; from: string; subject: string; date: string }[] }
   | { kind: "email"; from: string; subject: string; body: string }
-  | { kind: "draft-created"; id: string }
+  | { kind: "draft-created"; to: string[]; subject: string; link?: string } // a created event uses "events"
   | { kind: "tasks"; items: { id: string; title: string; due?: string; status: string }[] }
   | { kind: "discord-posted"; channel: string; messageId: string; timestamp: string };
