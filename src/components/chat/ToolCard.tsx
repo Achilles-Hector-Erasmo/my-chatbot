@@ -7,6 +7,7 @@ import { EmailView } from "./cards/EmailView";
 import { EventList } from "./cards/EventList";
 import { TaskList } from "./cards/TaskList";
 import { DraftCreated } from "./cards/DraftCreated";
+import { DiscordPosted } from "./cards/DiscordPosted";
 import { ConfirmCard, type Decision } from "./ConfirmCard";
 
 export type ToolItem = {
@@ -34,6 +35,7 @@ const LABELS: Record<string, string> = {
   tasks_complete: "Complete task",
   create_event: "Create event",
   create_draft: "Create Gmail draft",
+  discord_post: "Discord post",
 };
 
 export function ToolCard({ tool, status, display, error, approval, busy, onDecide }: Props) {
@@ -69,7 +71,9 @@ function Card({ display }: { display: ToolDisplay }) {
       return <TaskList {...display} />;
     case "draft-created":
       return <DraftCreated {...display} />;
+    case "discord-posted":
+      return <DiscordPosted {...display} />;
     default:
-      return null; // discord-posted: later in Phase 4
+      return null; // a kind added later if needed, pref before its card exists
   }
 }

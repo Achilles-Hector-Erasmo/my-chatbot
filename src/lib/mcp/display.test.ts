@@ -59,6 +59,11 @@ describe("toDisplay", () => {
     expect(toDisplay("create_draft", {})).toEqual({ kind: "draft-created", to: [], subject: "(no subject)", link: undefined });
   });
 
+  it("shows a Discord post with its own card", () => {
+    const posted = { channel: "team-updates", messageId: "m1", timestamp: "2026-12-01T07:20:00.000000+00:00" };
+    expect(toDisplay("discord_post", posted)).toEqual({ kind: "discord-posted", ...posted });
+  });
+
   it("returns no card for tools without one", () => {
     expect(toDisplay("list_calendars", { calendars: [] })).toBeNull();
     expect(toDisplay("delete_event", {})).toBeNull();
@@ -95,6 +100,7 @@ describe("summarizeCall", () => {
     ],
     ["create_draft", { to: ["ann@example.com"], subject: "Invoice" }, 'Create a Gmail draft to ann@example.com: "Invoice" (not sent)'],
     ["create_draft", { body: "Hi" }, 'Create a Gmail draft: "(no subject)" (not sent)'],
+    ["discord_post", { channel: "team-updates", text: "Demo at 3pm" }, 'Post in #team-updates on Discord: "Demo at 3pm"'],
   ])("%s %j → %s", (tool, input, expected) => {
     expect(summarizeCall(tool, input)).toBe(expected);
   });
