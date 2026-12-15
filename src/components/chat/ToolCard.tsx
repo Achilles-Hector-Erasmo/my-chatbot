@@ -1,5 +1,5 @@
 "use client";
-// One tool call: a status line, plus the FR-10 result card when there is one.
+// One tool call: a single quiet status line, or a small card with a header line when there is a FR-10 result.
 // Phase 4: a call that waits for approval shows the ConfirmCard instead.
 import type { ToolDisplay } from "@/lib/stream/types";
 import { EmailList } from "./cards/EmailList";
@@ -9,7 +9,7 @@ import { TaskList } from "./cards/TaskList";
 import { DraftCreated } from "./cards/DraftCreated";
 import { DiscordPosted } from "./cards/DiscordPosted";
 import { ConfirmCard, type Decision } from "./ConfirmCard";
-import { toolLabel } from "./labels";
+import { toolLabel, toolLine } from "./labels";
 
 export type ToolItem = {
   id: string;
@@ -25,20 +25,27 @@ type Props = ToolItem & { busy: boolean; onDecide: (decision: Decision) => void 
 export function ToolCard({ tool, status, display, error, approval, busy, onDecide }: Props) {
   const label = toolLabel(tool);
   if (status === "pending_approval" && approval) {
-    return <ConfirmCard label={label} {...approval} disabled={busy} onDecide={onDecide} />;
+    return <ConfirmCard tool={tool} label={label} {...approval} disabled={busy} onDecide={onDecide} />;
   }
+
+  const line = toolLine(status, label, error);
+  const header = (
+    <p
+      className={`text-xs ${line.tone === "error" ? "text-red-600 dark:text-red-400" : "text-neutral-500"} ${
+        status === "running" ? "animate-pulse" : ""
+      }`}
+    >
+      {line.icon} {line.text}
+    </p>
+  );
+  if (!display) return <div className="mb-1">{header}</div>;
+
   return (
-    <div className="mb-2 whitespace-normal rounded-lg border p-3 text-sm">
-      <p className="opacity-70">
-        {status === "running" && `⏳ ${label}…`}
-        {status === "succeeded" && `✓ ${label}`}
-        {status === "failed" && `✗ ${label}: ${error ?? "failed"}`}
-      </p>
-      {display && (
-        <div className="mt-2">
-          <Card display={display} />
-        </div>
-      )}
+    <div className="mb-2 rounded-lg border text-sm">
+      <div className="border-b px-3 py-1.5">{header}</div>
+      <div className="px-3 py-2">
+        <Card display={display} />
+      </div>
     </div>
   );
 }
