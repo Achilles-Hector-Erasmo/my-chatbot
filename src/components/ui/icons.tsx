@@ -12,3 +12,24 @@ export function GoogleIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Line icons (24×24, 2 px stroke in the text colour). */
+function Line({ className, d }: IconProps & { d: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d={d} />
+    </svg>
+  );
+}
+export const MenuIcon = (p: IconProps) => <Line {...p} d="M4 6h16M4 12h16M4 18h16" />;
+export const PlusIcon = (p: IconProps) => <Line {...p} d="M12 5v14M5 12h14" />;
+export const TrashIcon = (p: IconProps) => <Line {...p} d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />;
