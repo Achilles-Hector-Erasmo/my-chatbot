@@ -1,17 +1,29 @@
 import "server-only";
 import {
-    ApiError,
     FunctionCallingConfigMode,
     GoogleGenAI,
+    ThinkingLevel,
     type Content,
     type FunctionDeclaration,
     type GenerateContentResponse,
 } from "@google/genai";
 import { env } from "../env";
+import { walkModels } from "./fallback";
+import { safeThinking, type Thinking } from "./models";
 
-// @google/genai client; generateContentStream with primary model, fallback model on 429/503 before any output (FR-5).
-// Model names come from .env.local (personal AI Studio account for API key, free tier)
+// @google/genai client; generateContentStream along the model chain GEMINI_MODELS 
+// A busy model (429/500/503/504) gets one retry, a slow one (no first chunk in 10 s) is skipped, then the next
+// model takes over, all before any output. Model names come from .env.local (personal AI Studio account, free tier).
 const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+
+const MODEL_NAMES = env.GEMINI_MODELS.map((m) => m.model);
+const THINKING = new Map(env.GEMINI_MODELS.map((m) => [m.model, m.thinking]));
+const LEVELS: Record<Thinking, ThinkingLevel> = {
+    minimal:ThinkingLevel.MINIMAL,
+    low: ThinkingLevel.LOW,
+    medium: ThinkingLevel.MEDIUM,
+    high: ThinkingLevel.HIGH,
+};
 
 type StreamArgs = {
     contents: Content[];
@@ -27,10 +39,7 @@ export type ModelStream = {
     chunks: AsyncGenerator<GenerateContentResponse>;
 };
 
-export const isRateLimited = (e: unknown) => e instanceof ApiError && e.status === 429;
-export const isOverloaded = (e: unknown) => e instanceof ApiError && e.status === 503;
-
-// Starts a stream and waits for its FIRST chunk, so a 429/503 surfaces here (before any text reaches the user).
+// Starts a stream and waits for its FIRST chunk, so a busy model surfaces here (before any text reaches the user).
 async function start(model: string, { contents, systemInstruction, signal, tools, allowCalls }: StreamArgs) {
     const stream = await ai.models.generateContentStream({
         model,
@@ -38,6 +47,8 @@ async function start(model: string, { contents, systemInstruction, signal, tools
         config: {
             systemInstruction,
             abortSignal: signal,
+            // Less thinking = a faster first token. safeThinking again here: Gemini 4 answers "minimal" with a 400.
+            thinkingConfig: { thinkingLevel: LEVELS[safeThinking(model, THINKING.get(model) ?? "low")] },
             ...(tools.length > 0 && {
                 tools: [{ functionDeclarations: tools }],
                 toolConfig: {
@@ -61,16 +72,12 @@ async function start(model: string, { contents, systemInstruction, signal, tools
 }
 
 export async function openModelStream(args: StreamArgs): Promise<ModelStream> {
-    // Already fell back earlier in this turn: don't try the busy primary again.
-    if (args.model === env.GEMINI_MODEL_FALLBACK) return { model: args.model, chunks: await start(args.model, args) };
-    try {
-        return { model: env.GEMINI_MODEL_PRIMARY, chunks: await start(env.GEMINI_MODEL_PRIMARY, args) };
-    } catch (e) {
-        if (!isRateLimited(e) && !isOverloaded(e)) throw e;
-        return {
-            model: env.GEMINI_MODEL_FALLBACK,
-            fellBackFrom: env.GEMINI_MODEL_PRIMARY,
-            chunks: await start(env.GEMINI_MODEL_FALLBACK, args),
-        };
-    }
+    // startAt: a turn that already moved down the chain doesn't go back to the busy models before it.
+    const { model, result, fellBackFrom } = await walkModels({
+        models: MODEL_NAMES,
+        startAt: args.model,
+        open: (m, signal) => start(m, { ...args, signal }), // signal = Stop, or "no first chunk in 10 s"
+        signal: args.signal,
+    });
+    return { model, fellBackFrom, chunks: result };
 }

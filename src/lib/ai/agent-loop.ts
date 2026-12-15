@@ -6,7 +6,8 @@ import { summarizeCall, toDisplay } from "../mcp/display";
 import { classifyRisk, needsApproval, type ApprovalMode } from "../mcp/policy";
 import { serverOf } from "../mcp/registry";
 import type { Send } from "../stream/encode";
-import { isOverloaded, isRateLimited, openModelStream } from "./gemini";
+import { isRetryable } from "./fallback";
+import { openModelStream } from "./gemini";
 import { appendParts, turnToContents } from "./history";
 import { pendingResponse } from "./pending";
 
@@ -162,11 +163,9 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
     console.error("[agent loop]", e);
     return {
       ...result,
-      error: isRateLimited(e)
-        ? { message: "Gemini is rate-limited right now. Try again in a minute.", retryable: true }
-        : isOverloaded(e)
-          ? { message: "Gemini is overloaded right now. Try again in a minute.", retryable: true }
-          : { message: "The model request failed.", retryable: true },
+      error: isRetryable(e) // every model in GEMINI_MODELS was busy, even after a retry
+        ? { message: "The AI models are busy right now. Try again in a minute.", retryable: true }
+        : { message: "The model request failed.", retryable: true },
     };
   }
 }
