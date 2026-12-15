@@ -3,6 +3,7 @@
 // Auto-scroll follows new text only while the user is at the bottom; scrolling up to read stops it.
 import { useEffect, useRef } from "react";
 import type { Decision } from "./ConfirmCard";
+import { Markdown } from "./Markdown";
 import { ToolCard, type ToolItem } from "./ToolCard";
 
 export type ChatMessage = {
@@ -50,13 +51,13 @@ export function MessageList({ messages, busy, onDecide, active }: Props) {
           className={
             m.role === "user"
               ? "max-w-[80%] self-end whitespace-pre-wrap rounded-2xl bg-neutral-200 px-4 py-2 dark:bg-neutral-800"
-              : "max-w-[80%] self-start whitespace-pre-wrap"
+              : "max-w-[80%] min-w-0 self-start"
           }
         >
           {m.tools?.map((t) => (
             <ToolCard key={t.id} {...t} busy={busy} onDecide={(decision) => onDecide(m.id, t.id, decision)} />
           ))}
-          {m.content}
+          {m.role === "assistant" ? <Markdown text={m.content} /> : m.content}
           {active?.id === m.id && active.status && (
             <p aria-hidden className="mt-1 animate-pulse text-sm text-neutral-500">
               {active.status}
