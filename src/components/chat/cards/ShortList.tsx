@@ -13,7 +13,7 @@ export function ShortList<T>({ items, render, className = "flex flex-col gap-1" 
       {rest.length > 0 && (
         <li>
           <details>
-            <summary className="cursor-pointer text-xs text-neutral-500">Show {rest.length} more</summary>
+            <summary className="cursor-pointer text-xs text-muted">Show {rest.length} more</summary>
             <ul className={`mt-1 ${className}`}>{rest.map((item, i) => render(item, i + LIMIT))}</ul>
           </details>
         </li>

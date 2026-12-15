@@ -4,7 +4,7 @@ import { formatWhen } from "./format";
 import { ShortList } from "./ShortList";
 
 export function EventList({ items }: Extract<ToolDisplay, { kind: "events" }>) {
-  if (items.length === 0) return <p className="text-neutral-500">No events.</p>;
+  if (items.length === 0) return <p className="text-muted">No events.</p>;
   return (
     <ShortList
       items={items}
@@ -20,7 +20,7 @@ export function EventList({ items }: Extract<ToolDisplay, { kind: "events" }>) {
               e.title
             )}
           </p>
-          <p className="text-xs text-neutral-500">
+          <p className="text-xs text-muted">
             {formatWhen(e.start)}
             {e.location && ` · ${e.location}`}
           </p>

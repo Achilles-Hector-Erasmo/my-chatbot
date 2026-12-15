@@ -19,7 +19,7 @@ export function AllowAllWarning({ open, onConfirm, onCancel }: Props) {
       onCancel={onCancel} // Esc
       aria-labelledby="allow-all-title"
       aria-describedby="allow-all-text"
-      className="m-auto max-w-md rounded-lg border bg-white p-5 text-sm text-black backdrop:bg-black/50 dark:bg-neutral-900 dark:text-white"
+      className="m-auto max-w-md rounded-lg border bg-surface p-5 text-sm text-ink backdrop:bg-black/50"
     >
       <h2 id="allow-all-title" className="text-lg font-semibold">
         Allow all actions in this chat?
@@ -35,10 +35,10 @@ export function AllowAllWarning({ open, onConfirm, onCancel }: Props) {
       </div>
       <div className="mt-4 flex justify-end gap-2">
         {/* Cancel comes first, so it gets the focus: the safe choice is the default one */}
-        <button type="button" onClick={onCancel} className="rounded border px-3 py-1">
+        <button type="button" onClick={onCancel} className="min-h-11 rounded-md border border-line px-4 hover:bg-hairline">
           Cancel
         </button>
-        <button type="button" onClick={onConfirm} className="rounded bg-red-600 px-3 py-1 text-white">
+        <button type="button" onClick={onConfirm} className="min-h-11 rounded-md bg-danger px-4 font-medium text-bg hover:opacity-90">
           Allow all
         </button>
       </div>

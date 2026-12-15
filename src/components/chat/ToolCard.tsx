@@ -31,8 +31,8 @@ export function ToolCard({ tool, status, display, error, approval, busy, onDecid
   const line = toolLine(status, label, error);
   const header = (
     <p
-      className={`text-xs ${line.tone === "error" ? "text-red-600 dark:text-red-400" : "text-neutral-500"} ${
-        status === "running" ? "animate-pulse" : ""
+      className={`text-xs ${line.tone === "error" ? "text-danger" : "text-muted"} ${
+        status === "running" ? "motion-safe:animate-pulse" : ""
       }`}
     >
       {line.icon} {line.text}
@@ -41,7 +41,7 @@ export function ToolCard({ tool, status, display, error, approval, busy, onDecid
   if (!display) return <div className="mb-1">{header}</div>;
 
   return (
-    <div className="mb-2 rounded-lg border text-sm">
+    <div className="mb-2 rounded-lg border bg-surface text-sm">
       <div className="border-b px-3 py-1.5">{header}</div>
       <div className="px-3 py-2">
         <Card display={display} />

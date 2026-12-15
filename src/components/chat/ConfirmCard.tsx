@@ -1,5 +1,5 @@
 "use client";
-// approval-required → Approve / Reject (FR-6). High risk looks different. Focus moves here when it appears.
+// approval-required → Approve / Cancel (FR-6). Title = the action, then who it affects. Focus moves here when it appears.
 // After a click the card collapses to one line; when the server answers, ToolCard shows the result instead.
 import { useEffect, useRef, useState } from "react";
 import { whoIsAffected } from "./labels";
@@ -30,7 +30,7 @@ export function ConfirmCard({ tool, label, risk, summary, input, disabled, onDec
 
   if (decided) {
     return (
-      <p>
+      <p className="mb-1 text-xs text-muted">
         {decided === "approve" ? `✓ Approved: ${label}` : `– Cancelled: ${label}`}
       </p>
     );
@@ -44,16 +44,16 @@ export function ConfirmCard({ tool, label, risk, summary, input, disabled, onDec
       role="group"
       aria-label={`Approve: ${summary}?`}
       className={`mb-2 rounded-lg border p-3 text-sm ${
-        high ? "border-red-400 bg-red-50/50 dark:border-red-800 dark:bg-red-950/20" : "border-amber-400 dark:border-amber-700"
+        high ? "border-danger bg-danger/5" : "border-warn bg-surface"
       }`}
     >
-      <p className="text-xs text-neutral-500">{label} · needs your approval</p>
+      <p className="text-xs text-muted">{label} · needs your approval</p>
       <p className="mt-1 font-medium">{summary}</p>
-      <p className={`mt-1 text-xs ${high ? "text-red-700 dark:text-red-300" : "text-neutral-500"}`}>
+      <p className={`mt-1 text-xs ${high ? "text-danger" : "text-muted"}`}>
         {high && "⚠ "}
         {whoIsAffected(tool, risk)}
       </p>
-      <details className="mt-2 text-xs text-neutral-500">
+      <details className="mt-2 text-xs text-muted">
         <summary className="cursor-pointer">Exact details</summary>
         <pre className="mt-1 overflow-x-auto">{JSON.stringify(input, null, 2)}</pre>
       </details>
@@ -62,7 +62,7 @@ export function ConfirmCard({ tool, label, risk, summary, input, disabled, onDec
           type="button"
           disabled={disabled}
           onClick={() => decide("approve")}
-          className="min-h-11 rounded-md bg-blue-600 px-4 font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          className="min-h-11 rounded-md bg-accent px-4 font-medium text-on-accent hover:opacity-90 disabled:opacity-50"
         >
           Approve
         </button>
@@ -70,7 +70,7 @@ export function ConfirmCard({ tool, label, risk, summary, input, disabled, onDec
           type="button"
           disabled={disabled}
           onClick={() => decide("reject")}
-          className="min-h-11 rounded-md border px-4 hover:bg-neutral-100 disabled:opacity-50 dark:hover:bg-neutral-800"
+          className="min-h-11 rounded-md border border-line px-4 hover:bg-hairline disabled:opacity-50"
         >
           Cancel
         </button>

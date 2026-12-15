@@ -4,7 +4,7 @@ import { formatWhen } from "./format";
 import { ShortList } from "./ShortList";
 
 export function EmailList({ items }: Extract<ToolDisplay, { kind: "emails" }>) {
-  if (items.length === 0) return <p className="text-neutral-500">No emails.</p>;
+  if (items.length === 0) return <p className="text-muted">No emails.</p>;
   return (
     <ShortList
       items={items}
@@ -12,7 +12,7 @@ export function EmailList({ items }: Extract<ToolDisplay, { kind: "emails" }>) {
       render={(m, i) => (
         <li key={i}>
           <p className="font-medium">{m.subject}</p>
-          <p className="text-xs text-neutral-500">
+          <p className="text-xs text-muted">
             {m.from}
             {m.date && ` · ${formatWhen(m.date)}`}
           </p>

@@ -10,7 +10,7 @@ import { requireUser } from "@/lib/session";
 
 export default function ConversationPage(props: PageProps<"/c/[id]">) {
   return (
-    <Suspense fallback={<p className="p-4 opacity-60">Loading conversation…</p>}>
+    <Suspense fallback={<p className="p-4 text-muted">Loading conversation…</p>}>
       <Conversation params={props.params} />
     </Suspense>
   );
