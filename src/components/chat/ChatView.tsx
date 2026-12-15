@@ -1,7 +1,7 @@
 "use client";
 // One conversation's client state: POST a request, apply its NDJSON events, Stop = abort the fetch.
 // Two requests stream into a message: /api/chat (a new reply) and /api/tool-calls/[id] (a paused reply continues).
-// Phase 4: the approval-mode dropdown under the message box. A new chat sends its mode with the first message.
+// Phase 4: the approval-mode picker sits bottom-left inside the message box. A new chat sends its mode with the first message.
 // A failed reply shows an ErrorCard; its Retry resends the same text without adding a second user bubble.
 // While streaming, the reply shows its phase (Sending → Thinking → Running: tool → Writing); one sr-only region reads it.
 import { useRef, useState } from "react";
@@ -227,29 +227,35 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
         messages={messages}
         busy={streaming}
         onDecide={decide}
+        onSuggest={send}
         active={active ? { id: active.id, status } : undefined}
       />
       {/* The one live region: screen readers hear the status, not every streamed word. */}
       <p role="status" className="sr-only">
         {status || outcome}
       </p>
-      {failure && (
-        <ErrorCard message={failure.message} onRetry={retryText ? () => send(retryText, true) : undefined} />
-      )}
-      {modelNote && (
-        <p role="status" className="px-4 pb-1 text-xs text-neutral-500">
-          {modelNote}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="px-4 pb-1 text-sm text-amber-600">
-          {notice}
-        </p>
-      )}
-      <Composer streaming={streaming} onSend={send} onStop={() => abortRef.current?.abort()} />
-      <div className="flex justify-end px-4 pb-2">
-        <ModePicker mode={mode} disabled={savingMode} onChange={changeMode} />
+      {/* Notices sit in the same centred column as the messages and the message box */}
+      <div className="mx-auto w-full max-w-3xl px-4">
+        {failure && (
+          <ErrorCard message={failure.message} onRetry={retryText ? () => send(retryText, true) : undefined} />
+        )}
+        {modelNote && (
+          <p role="status" className="pb-1 text-xs text-muted">
+            {modelNote}
+          </p>
+        )}
+        {notice && (
+          <p role="status" className="pb-1 text-sm text-warn">
+            {notice}
+          </p>
+        )}
       </div>
+      <Composer
+        streaming={streaming}
+        onSend={send}
+        onStop={() => abortRef.current?.abort()}
+        leading={<ModePicker mode={mode} disabled={savingMode} onChange={changeMode} />}
+      />
     </div>
   );
 }

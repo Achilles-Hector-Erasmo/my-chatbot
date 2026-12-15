@@ -1,5 +1,5 @@
 "use client";
-// Approval-mode dropdown under the message box (FR-6): shows the current mode, opens a menu with all three.
+// Approval-mode dropdown, bottom-left inside the message box (FR-6): shows the current mode, opens a menu with all three.
 // Choosing Allow all opens AllowAllWarning first; onChange runs only after the user confirms.
 import { useEffect, useRef, useState } from "react";
 import type { ApprovalMode } from "@/lib/mcp/policy";
@@ -55,17 +55,19 @@ export function ModePicker({ mode, disabled, onChange }: Props) {
         aria-disabled={disabled} // not `disabled`: that would drop keyboard focus while a change saves
         aria-haspopup="true"
         aria-expanded={open}
-        aria-label={`Approval mode: ${current.label}`}
+        aria-label={`Approvals: ${current.label}. Change approval mode`}
         onClick={() => !disabled && setOpen((o) => !o)}
-        className={`flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-neutral-100 aria-disabled:opacity-50 dark:hover:bg-neutral-800 ${mode === "allow_all" ? "text-red-600" : ""}`}
+        className={`flex min-h-11 items-center gap-1 rounded-lg px-3 text-sm hover:bg-hairline aria-disabled:opacity-50 ${
+          mode === "allow_all" ? "text-danger" : "text-muted hover:text-ink"
+        }`}
       >
-        {current.label}
+        Approvals: {current.label}
         <span aria-hidden="true">▾</span>
       </button>
 
       {open && (
-        // Opens upward, because the picker sits at the bottom of the screen.
-        <div className="absolute bottom-full right-0 z-10 mb-1 w-72 rounded-lg border bg-white p-1 text-sm shadow-lg dark:bg-neutral-900">
+        // Opens upward and to the right, because the picker sits bottom-left in the message box.
+        <div className="absolute bottom-full left-0 z-10 mb-1 w-72 max-w-[calc(100vw-2rem)] rounded-lg border bg-surface p-1 text-sm shadow-lg">
           {MODES.map((m) => (
             <button
               key={m.value}
@@ -73,14 +75,14 @@ export function ModePicker({ mode, disabled, onChange }: Props) {
               aria-pressed={m.value === mode}
               autoFocus={m.value === mode}
               onClick={() => choose(m.value)}
-              className="flex w-full items-start gap-2 rounded px-2 py-1.5 text-left hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              className="flex w-full items-start gap-2 rounded-md px-2 py-2 text-left hover:bg-hairline"
             >
               <span aria-hidden="true" className="w-4 shrink-0">
                 {m.value === mode ? "✓" : ""}
               </span>
               <span>
-                <span className={`block font-medium ${m.value === "allow_all" ? "text-red-600" : ""}`}>{m.label}</span>
-                <span className="block opacity-70">{m.hint}</span>
+                <span className={`block font-medium ${m.value === "allow_all" ? "text-danger" : ""}`}>{m.label}</span>
+                <span className="block text-muted">{m.hint}</span>
               </span>
             </button>
           ))}
