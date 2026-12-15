@@ -3,6 +3,7 @@
 // Two requests stream into a message: /api/chat (a new reply) and /api/tool-calls/[id] (a paused reply continues).
 // Phase 4: the approval-mode dropdown under the message box. A new chat sends its mode with the first message.
 // A failed reply shows an ErrorCard; its Retry resends the same text without adding a second user bubble.
+// While streaming, the reply shows its phase (Sending → Thinking → Running: tool → Writing); one sr-only region reads it.
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ApprovalMode } from "@/lib/mcp/policy";
@@ -11,9 +12,11 @@ import { isRepeatOf } from "@/lib/stream/retry";
 import { Composer } from "./Composer";
 import type { Decision } from "./ConfirmCard";
 import { ErrorCard } from "./ErrorCard";
+import { toolLabel } from "./labels";
 import { notifyConversationsChanged } from "./ConversationLinks";
 import { MessageList, type ChatMessage } from "./MessageList";
 import { ModePicker } from "./ModePicker";
+import { outcomeText, statusText, STILL_WORKING_MS, type Phase } from "./status";
 import type { ToolItem } from "./ToolCard";
 
 type Props = { conversationId?: string; initialMessages: ChatMessage[]; initialMode?: ApprovalMode };
@@ -37,6 +40,18 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
   const [mode, setMode] = useState(initialMode);
   const [savingMode, setSavingMode] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const [active, setActive] = useState<{ id: string; phase: Phase } | null>(null); // the reply being streamed
+  const [slow, setSlow] = useState(false); // no new phase for 10 s
+  const [outcome, setOutcome] = useState(""); // screen readers: how the last reply ended
+  const slowTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  /** Moves the streamed reply to a new phase (null = done) and restarts the 10 s "still working" timer. */
+  function enter(id: string, phase: Phase | null) {
+    clearTimeout(slowTimer.current);
+    setSlow(false);
+    setActive(phase && { id, phase });
+    if (phase && phase.kind !== "writing") slowTimer.current = setTimeout(() => setSlow(true), STILL_WORKING_MS);
+  }
 
   /** POSTs to url and applies the streamed events to one assistant message: targetId.
    *  retryText: the message to resend if this fails (only /api/chat; an approval can't be decided twice). */
@@ -46,8 +61,15 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
     setNotice(null);
     setFailure(null);
     setModelNote(null);
+    setOutcome("");
     setStreaming(true);
+    enter(targetId, { kind: "sending" });
     let settled = false;
+    let writing = false; // text-delta arrives per chunk: only the first one changes the phase
+    const to = (phase: Phase) => {
+      writing = phase.kind === "writing";
+      enter(targetId, phase);
+    };
 
     const update = (change: (target: ChatMessage) => ChatMessage) =>
       setMessages((m) => m.map((msg) => (msg.id === targetId ? change(msg) : msg)));
@@ -84,6 +106,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
         const data = await res.json().catch(() => null);
         throw new Error(data?.error ?? `Request failed (${res.status})`);
       }
+      to({ kind: "thinking" });
 
       for await (const event of readEvents(res)) {
         switch (event.type) {
@@ -94,9 +117,11 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
             notifyConversationsChanged();
             break;
           case "text-delta":
+            if (!writing) to({ kind: "writing" });
             update((t) => ({ ...t, content: t.content + event.delta }));
             break;
           case "tool-start": // a new call, or an approved card that now runs
+            to({ kind: "running", label: toolLabel(event.tool) });
             update((t) => ({
               ...t,
               tools: t.tools?.some((tool) => tool.id === event.toolCallId)
@@ -121,9 +146,11 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
             break;
           case "tool-result":
             updateTool(event.toolCallId, { status: "succeeded", display: event.display });
+            to({ kind: "thinking" }); // the model reads the result next
             break;
           case "tool-error":
             updateTool(event.toolCallId, { status: "failed", error: event.message });
+            to({ kind: "thinking" });
             break;
           case "reconnect-google":
             setNotice("Google access expired. Sign out and sign in again to use Calendar, Gmail and Tasks.");
@@ -136,6 +163,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
             break;
           case "done":
             settle({ id: event.messageId, status: event.status });
+            setOutcome(outcomeText(event.status));
             break;
         }
       }
@@ -143,6 +171,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
       if (!controller.signal.aborted) setFailure({ message: e instanceof Error ? e.message : "Something went wrong.", retryText });
     } finally {
       if (!settled) settle({ status: "interrupted" });
+      enter(targetId, null);
       setStreaming(false);
       abortRef.current = null;
       notifyConversationsChanged(); // newest conversation moves to the top of the sidebar
@@ -191,9 +220,19 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
   }
 
   const retryText = failure?.retryText;
+  const status = active ? statusText(active.phase, slow) : "";
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <MessageList messages={messages} busy={streaming} onDecide={decide} />
+      <MessageList
+        messages={messages}
+        busy={streaming}
+        onDecide={decide}
+        active={active ? { id: active.id, status } : undefined}
+      />
+      {/* The one live region: screen readers hear the status, not every streamed word. */}
+      <p role="status" className="sr-only">
+        {status || outcome}
+      </p>
       {failure && (
         <ErrorCard message={failure.message} onRetry={retryText ? () => send(retryText, true) : undefined} />
       )}

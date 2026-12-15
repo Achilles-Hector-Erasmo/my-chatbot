@@ -9,6 +9,7 @@ import { TaskList } from "./cards/TaskList";
 import { DraftCreated } from "./cards/DraftCreated";
 import { DiscordPosted } from "./cards/DiscordPosted";
 import { ConfirmCard, type Decision } from "./ConfirmCard";
+import { toolLabel } from "./labels";
 
 export type ToolItem = {
   id: string;
@@ -21,25 +22,8 @@ export type ToolItem = {
 
 type Props = ToolItem & { busy: boolean; onDecide: (decision: Decision) => void };
 
-const LABELS: Record<string, string> = {
-  list_events: "Calendar events",
-  get_event: "Calendar event",
-  search_events: "Calendar search",
-  list_calendars: "Calendars",
-  suggest_time: "Free time",
-  search_threads: "Gmail search",
-  get_thread: "Email thread",
-  get_message: "Email",
-  tasks_list: "Tasks",
-  tasks_create: "Create task",
-  tasks_complete: "Complete task",
-  create_event: "Create event",
-  create_draft: "Create Gmail draft",
-  discord_post: "Discord post",
-};
-
 export function ToolCard({ tool, status, display, error, approval, busy, onDecide }: Props) {
-  const label = LABELS[tool] ?? tool;
+  const label = toolLabel(tool);
   if (status === "pending_approval" && approval) {
     return <ConfirmCard label={label} {...approval} disabled={busy} onDecide={onDecide} />;
   }

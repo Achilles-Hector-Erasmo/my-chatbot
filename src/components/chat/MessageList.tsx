@@ -1,5 +1,6 @@
 "use client";
-// Renders messages and their tool cards. aria-live so screen readers hear new replies (Accessibility NFR).
+// Renders messages and their tool cards. The reply being streamed shows a status line (ChatView reads it aloud).
+// Auto-scroll follows new text only while the user is at the bottom; scrolling up to read stops it.
 import { useEffect, useRef } from "react";
 import type { Decision } from "./ConfirmCard";
 import { ToolCard, type ToolItem } from "./ToolCard";
@@ -16,20 +17,33 @@ type Props = {
   messages: ChatMessage[];
   busy: boolean; // a reply is streaming: approval buttons wait until it's done
   onDecide: (messageId: string, toolCallId: string, decision: Decision) => void;
+  active?: { id: string; status: string }; // the message being streamed + its status line
 };
 
-export function MessageList({ messages, busy, onDecide }: Props) {
+const NEAR_BOTTOM_PX = 80;
+
+export function MessageList({ messages, busy, onDecide, active }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
+  const atBottomRef = useRef(true);
+  const countRef = useRef(messages.length);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages]);
+    const added = messages.length > countRef.current; // the user just sent something: always show it
+    countRef.current = messages.length;
+    if (added || atBottomRef.current) endRef.current?.scrollIntoView({ block: "end" });
+  }, [messages, active?.status]);
 
   if (messages.length === 0) {
     return <div className="flex flex-1 items-center justify-center text-lg opacity-60">How can I help today?</div>;
   }
 
   return (
-    <div aria-live="polite" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+    <div
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+      }}
+      className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
+    >
       {messages.map((m) => (
         <div
           key={m.id}
@@ -42,7 +56,12 @@ export function MessageList({ messages, busy, onDecide }: Props) {
           {m.tools?.map((t) => (
             <ToolCard key={t.id} {...t} busy={busy} onDecide={(decision) => onDecide(m.id, t.id, decision)} />
           ))}
-          {m.content || (m.status === "streaming" ? "…" : "")}
+          {m.content}
+          {active?.id === m.id && active.status && (
+            <p aria-hidden className="mt-1 animate-pulse text-sm text-neutral-500">
+              {active.status}
+            </p>
+          )}
           {m.status === "interrupted" && <span className="ml-2 text-xs opacity-60">(stopped)</span>}
         </div>
       ))}
