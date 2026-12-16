@@ -2,12 +2,15 @@
 // One conversation's client state: POST a request, apply its NDJSON events, Stop = abort the fetch.
 // Two requests stream into a message: /api/chat (a new reply) and /api/tool-calls/[id] (a paused reply continues).
 // Phase 4: the approval-mode dropdown under the message box. A new chat sends its mode with the first message.
+// A failed reply shows an ErrorCard; its Retry resends the same text without adding a second user bubble.
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ApprovalMode } from "@/lib/mcp/policy";
 import { readEvents } from "@/lib/stream/parse";
+import { isRepeatOf } from "@/lib/stream/retry";
 import { Composer } from "./Composer";
 import type { Decision } from "./ConfirmCard";
+import { ErrorCard } from "./ErrorCard";
 import { notifyConversationsChanged } from "./ConversationLinks";
 import { MessageList, type ChatMessage } from "./MessageList";
 import { ModePicker } from "./ModePicker";
@@ -28,16 +31,21 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
   const [messages, setMessages] = useState(initialMessages);
   const [streaming, setStreaming] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ message: string; retryText?: string } | null>(null);
+  const [modelNote, setModelNote] = useState<string | null>(null); // "Switched to backup model (…)"
   const [convoId, setConvoId] = useState(conversationId);
   const [mode, setMode] = useState(initialMode);
   const [savingMode, setSavingMode] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
-  /** POSTs to url and applies the streamed events to one assistant message: targetId. */
-  async function stream(url: string, body: Record<string, unknown>, targetId: string) {
+  /** POSTs to url and applies the streamed events to one assistant message: targetId.
+   *  retryText: the message to resend if this fails (only /api/chat; an approval can't be decided twice). */
+  async function stream(url: string, body: Record<string, unknown>, targetId: string, retryText?: string) {
     const controller = new AbortController();
     abortRef.current = controller;
     setNotice(null);
+    setFailure(null);
+    setModelNote(null);
     setStreaming(true);
     let settled = false;
 
@@ -121,10 +129,10 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
             setNotice("Google access expired. Sign out and sign in again to use Calendar, Gmail and Tasks.");
             break;
           case "model-fallback":
-            setNotice(`The primary model was busy, so ${event.to} answered.`);
+            setModelNote(`Switched to backup model (${event.to}).`);
             break;
           case "error":
-            setNotice(event.message);
+            setFailure({ message: event.message, retryText: event.retryable ? retryText : undefined });
             break;
           case "done":
             settle({ id: event.messageId, status: event.status });
@@ -132,7 +140,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
         }
       }
     } catch (e) {
-      if (!controller.signal.aborted) setNotice(e instanceof Error ? e.message : "Something went wrong.");
+      if (!controller.signal.aborted) setFailure({ message: e instanceof Error ? e.message : "Something went wrong.", retryText });
     } finally {
       if (!settled) settle({ status: "interrupted" });
       setStreaming(false);
@@ -141,16 +149,20 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
     }
   }
 
-  function send(text: string) {
+  function send(text: string, retry = false) {
     const draftId = `draft-${Date.now()}`;
-    setMessages((m) => [
+    setMessages((m): ChatMessage[] => [
       ...m.map(skipPending),
-      { id: crypto.randomUUID(), role: "user", content: text, status: "complete" },
+      // On Retry the failed message is still the last bubble: don't show it twice (the server skips it the same way).
+      ...(retry && isRepeatOf(m.at(-1), text)
+        ? []
+        : [{ id: crypto.randomUUID(), role: "user" as const, content: text, status: "complete" as const }]),
       { id: draftId, role: "assistant", content: "", status: "streaming" },
     ]);
     // approvalMode only counts when this message creates the chat; afterwards changeMode() saves it.
     const confirmAllowAll = mode === "allow_all" ? true : undefined;
-    return stream("/api/chat", { conversationId: convoId, text, approvalMode: mode, confirmAllowAll }, draftId);
+    const body = { conversationId: convoId, text, approvalMode: mode, confirmAllowAll, retry: retry || undefined };
+    return stream("/api/chat", body, draftId, text);
   }
 
   async function changeMode(next: ApprovalMode) {
@@ -178,9 +190,18 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
     return stream(`/api/tool-calls/${toolCallId}`, { decision }, messageId);
   }
 
+  const retryText = failure?.retryText;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <MessageList messages={messages} busy={streaming} onDecide={decide} />
+      {failure && (
+        <ErrorCard message={failure.message} onRetry={retryText ? () => send(retryText, true) : undefined} />
+      )}
+      {modelNote && (
+        <p role="status" className="px-4 pb-1 text-xs text-neutral-500">
+          {modelNote}
+        </p>
+      )}
       {notice && (
         <p role="status" className="px-4 pb-1 text-sm text-amber-600">
           {notice}

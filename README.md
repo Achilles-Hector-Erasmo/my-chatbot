@@ -136,8 +136,7 @@ All variables are validated with Zod at startup (`src/lib/env.ts`); the server r
 | `BETTER_AUTH_URL` | yes | App URL, e.g. `http://localhost:3000` |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | yes | Google OAuth client (Web application) |
 | `GEMINI_API_KEY` | yes | Gemini API key |
-| `GEMINI_MODEL_PRIMARY` | yes | Main model name |
-| `GEMINI_MODEL_FALLBACK` | yes | Used automatically when the main model is overloaded or rate-limited (429/503) |
+| `GEMINI_MODELS` | yes | Model chain in order, each with optional `:minimal\|low\|medium\|high` (default low; Gemini 4 never gets minimal). Busy (429/500/503/504): retry once, then the next model. No first chunk in 10 s: skip to the next model (not the last one) |
 | `GOOGLE_CALENDAR_MCP_URL` | yes | `https://calendarmcp.googleapis.com/mcp/v1` |
 | `GOOGLE_GMAIL_MCP_URL` | yes | `https://gmailmcp.googleapis.com/mcp/v1` |
 | `OUR_MCP_URL` | yes | Our MCP server, e.g. `http://localhost:3000/api/mcp` |
@@ -172,7 +171,7 @@ Tests cover the risk policy, approval bookkeeping, tool-result display (includin
 
 | Situation | What happens |
 |---|---|
-| Gemini overloaded / rate-limited | Retries on the fallback model and shows a notice |
+| Gemini busy (429/500/503/504) or slow (no first chunk in 10 s) | Retries once (busy) or skips (slow), then moves down the `GEMINI_MODELS` chain and shows a notice; if every model is busy, says so (try again in a minute) |
 | Google sign-in expired or missing | "Reconnect Google" banner; chat still works without tools |
 | One MCP server down | Its tools are skipped; the others keep working |
 | Tool fails | The card shows the error; Gemini is told and explains |

@@ -2,6 +2,7 @@
 // Later-phase keys are optional for now, Flip them to required when you build that phase.
 import "server-only";
 import { z } from "zod";
+import { parseModels } from "./ai/models";
 
 // Zod-validated env vars (every key in .env.example). Parse DISCORD_ALLOWED_CHANNELS as a name→id JSON map. Fail fast at startup. Phase 0/1.
 
@@ -23,6 +24,15 @@ const channelMap = z
     })
     .pipe(z.record(z.string(), z.string().regex(/^\d+$/, "channel IDs are digits")));
 
+const modelList = z.string().transform((s, ctx) =>{
+    try {
+        return parseModels(s);
+    } catch (e) {
+        ctx.addIssue({ code: "custom", message: e instanceof Error ? e.message : "invalid model list" });
+        return z.NEVER;
+    }
+});
+
 const schema = z.object ({
     // Phase 1: database + auth
     DATABASE_URL: required(z.string().startsWith("postgres")),
@@ -33,8 +43,7 @@ const schema = z.object ({
 
     // Phase 2: Gemini
     GEMINI_API_KEY: required(z.string()),
-    GEMINI_MODEL_PRIMARY: required(z.string()),
-    GEMINI_MODEL_FALLBACK: required(z.string()),
+    GEMINI_MODELS: required(modelList),
 
     // Phase 3: MCP servers (Google ones have defaults in .env.example)
     GOOGLE_CALENDAR_MCP_URL: required(z.url()),
