@@ -1,10 +1,11 @@
 "use client";
-// Text input + Send; Send becomes Stop while streaming (aborts the fetch → message saved as interrupted).
-import { useState } from "react";
+// Message box like Claude/ChatGPT: the text on top; below it, `leading` (the approval picker) on the left and Send on the right.
+// Enter sends, Shift+Enter adds a line. While streaming, Send becomes Stop (aborts the fetch → the reply is saved as interrupted).
+import { useState, type ReactNode } from "react";
 
-type Props = { streaming: boolean; onSend: (text: string) => void; onStop: () => void };
+type Props = { streaming: boolean; onSend: (text: string) => void; onStop: () => void; leading?: ReactNode };
 
-export function Composer({ streaming, onSend, onStop }: Props) {
+export function Composer({ streaming, onSend, onStop, leading }: Props) {
   const [text, setText] = useState("");
 
   function submit() {
@@ -20,31 +21,41 @@ export function Composer({ streaming, onSend, onStop }: Props) {
         e.preventDefault();
         submit();
       }}
-      className="flex gap-2 border-t p-4"
+      className="mx-auto w-full max-w-3xl px-4 pb-4"
     >
-      <textarea
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            submit();
-          }
-        }}
-        rows={2}
-        placeholder="Message… (Enter to send, Shift+Enter for a new line)"
-        aria-label="Message"
-        className="flex-1 resize-none rounded-md border bg-transparent p-2"
-      />
-      {streaming ? (
-        <button type="button" onClick={onStop} className="rounded-md border px-4">
-          Stop
-        </button>
-      ) : (
-        <button type="submit" disabled={!text.trim()} className="rounded-md border px-4 disabled:opacity-50">
-          Send
-        </button>
-      )}
+      {/* The whole box shows the focus ring, so the textarea itself doesn't need one */}
+      <div className="rounded-2xl border border-line bg-surface p-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          rows={2}
+          placeholder="Ask about your calendar, tasks or email…"
+          aria-label="Message (Enter to send, Shift+Enter for a new line)"
+          className="block w-full resize-none bg-transparent px-2 py-1.5 placeholder:text-muted focus-visible:outline-none"
+        />
+        <div className="flex items-center justify-between gap-2">
+          <div>{leading}</div>
+          {streaming ? (
+            <button type="button" onClick={onStop} className="min-h-11 rounded-lg border border-line px-4 font-medium hover:bg-hairline">
+              Stop
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!text.trim()}
+              className="min-h-11 rounded-lg bg-accent px-4 font-medium text-on-accent hover:opacity-90 disabled:opacity-40"
+            >
+              Send
+            </button>
+          )}
+        </div>
+      </div>
     </form>
   );
 }

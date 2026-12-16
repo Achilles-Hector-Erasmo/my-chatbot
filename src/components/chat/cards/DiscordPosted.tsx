@@ -6,7 +6,7 @@ export function DiscordPosted({ channel, timestamp }: Extract<ToolDisplay, { kin
   return (
     <p>
       Posted in <span className="font-medium">#{channel}</span>
-      {timestamp && <span className="opacity-70"> · {formatWhen(timestamp)}</span>}
+      {timestamp && <span className="text-muted"> · {formatWhen(timestamp)}</span>}
     </p>
   );
 }

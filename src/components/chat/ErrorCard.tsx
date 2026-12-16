@@ -5,7 +5,7 @@ export function ErrorCard({ message, onRetry }: Props) {
   return (
     <div
       role="alert"
-      className="mx-4 mb-2 flex items-center gap-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+      className="mb-2 flex items-center gap-3 rounded-lg border border-danger bg-danger/5 px-3 py-2 text-sm text-danger"
     >
       <p className="flex-1">{message}</p>
       {onRetry && (
@@ -16,4 +16,3 @@ export function ErrorCard({ message, onRetry }: Props) {
     </div>
   );
 }
-

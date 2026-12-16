@@ -6,9 +6,9 @@ export function DraftCreated({ to, subject, link }: Extract<ToolDisplay, { kind:
   return (
     <div>
       <p className="font-medium">{subject}</p>
-      <p className="opacity-70">{to.length ? `To ${to.join(", ")}` : "No recipients yet"} · draft, not sent</p>
+      <p className="text-muted">{to.length ? `To ${to.join(", ")}` : "No recipients yet"} · draft, not sent</p>
       {link && (
-        <a href={link} target="_blank" rel="noreferrer" className="underline">
+        <a href={link} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">
           Open in Gmail
         </a>
       )}
