@@ -9,7 +9,7 @@ Last updated: 2026-12-22. Update this file in the same PR as the change it descr
 ## Build order
 | # | Card | Status | Branch | New migration? | Ask-first files? |
 |---|---|---|---|---|---|
-| 1 | C8 Clear tool errors and cut-off replies | Built and checked, not committed yet | `fix/tool-states` | No | No |
+| 1 | C8 Clear tool errors and cut-off replies | In review (PR) | `fix/tool-states` | No | No |
 | 2 | C6 Rename chats | Next | | No | No |
 | 3 | S2 Today/Upcoming home screen | Planned | | No | No |
 | 4 | S3 AI edits tasks and events | Planned | | No | Yes: `policy.ts` |
@@ -26,6 +26,11 @@ Why this order: the smallest and safest first, the most visible value for studen
 ### C8 Clear tool errors and cut-off replies (batch 1)
 - Done in four commits: `src/lib/mcp/tool-errors.ts` replaces "Unknown tool" with the real reason (no Google connection, not allowed, not loaded, timed out). A call left `running` shows "⚠ cut off before it finished. Check whether it ran." A stream that ends without "done", when nobody pressed Stop, shows "(cut off)" with Retry.
 - Not touched: `claimToolCall`, `settleToolCall`, `policy.ts`, the schema.
+- Decided (2026-12-22): after a cut-off, Retry stays, but if a tool that changes something had started, the card says "Some actions may already have run. Check them before retrying." Retrying could otherwise repeat it, because a cut-off turn isn't saved and Gemini doesn't see the call.
+- Decided: a cut-off approval stream has no Retry (an approval can't be decided twice), so it says "Reload to see what was saved."
+- Accepted: on page load a call saved as `running` shows as cut off, also during the ~45 s an approved call is still running in another tab. The words stay true; a precise fix needs an approval timestamp column.
+- The end-of-stream rules live in `status.ts` (`endWithoutDone`, `cutOffText`, `isAction`) and the saved-row mapping in `labels.ts` (`savedToolState`), with tests.
+- Later: "not available right now. Try again in a minute." is also shown when Discord isn't set up, where waiting won't help.
 - Later: C8b shows tool cards and text in the order they happened (render from `message.parts`). C8c adds Gemini thought summaries (`includeThoughts`), collapsed and never saved as the reply.
 
 ### C6 Rename chats
