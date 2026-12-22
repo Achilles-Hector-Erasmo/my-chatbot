@@ -5,6 +5,7 @@ import type { McpSession } from "../mcp/client";
 import { summarizeCall, toDisplay } from "../mcp/display";
 import { classifyRisk, needsApproval, type ApprovalMode } from "../mcp/policy";
 import { serverOf } from "../mcp/registry";
+import { describeToolError, whyUnavailable } from "../mcp/tool-errors";
 import type { Send } from "../stream/encode";
 import { isRetryable } from "./fallback";
 import { openModelStream } from "./gemini";
@@ -54,8 +55,9 @@ export async function executeTool(ctx: ToolContext, record: ToolCallRecord): Pro
 
   let response: Record<string, unknown>;
   try {
-    const server = tools.some((t) => t.name === tool) ? serverOf(tool) : undefined;
-    if (!session || !server) throw new Error(`Unknown tool: ${tool}`);
+    const server = serverOf(tool);
+    const loaded = tools.some((t) => t.name === tool);
+    if (!session || !server || !loaded) throw new Error(whyUnavailable({ connected: !!session, allowed: !!server }));
 
     const result = await session.callTool(server, tool, input, signal);
     const resultText = result.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
@@ -68,11 +70,13 @@ export async function executeTool(ctx: ToolContext, record: ToolCallRecord): Pro
     record.display = toDisplay(tool, output);
     send({ type: "tool-result", toolCallId: id!, ok: true, display: record.display });
   } catch (e) {
-    const message = signal.aborted ? "Stopped." : (e instanceof Error ? e.message : String(e)).slice(0, 500);
+    const raw = (e instanceof Error ? e.message : String(e)).slice(0, 500); // for the server log and the 401 check
+    // Check Stop first: the MCP SDK reports an aborted call as RequestTimeout, which would read "no answer in time".
+    const message = signal.aborted ? "Stopped." : describeToolError(e);
     record.status = "failed";
     record.error = message;
-    if (!signal.aborted) console.error(`[tool ${tool}]`, message);
-    if ((e as { code?: number }).code === 401 || message.includes("HTTP 401")) send({ type: "reconnect-google" });
+    if (!signal.aborted) console.error(`[tool ${tool}]`, raw);
+    if ((e as { code?: number }).code === 401 || raw.includes("HTTP 401")) send({ type: "reconnect-google" });
     send({ type: "tool-error", toolCallId: id!, message, retryable: true });
     response = { error: message }; // the model reads this and can explain it or try something else
   }
