@@ -1,0 +1,101 @@
+# Roadmap and status
+Last updated: 2026-12-22. Update this file in the same PR as the change it describes.
+
+## Where things stand
+- `main` is the presented version (tag `presentation-12-17-2026`), live on Vercel. It meets the original brief.
+- Next: the panel's feedback, which asks for a tasks-first app for students, delivered in small batches in the order below.
+- Out of scope for now: Kanban, Gantt/WBS, projects, a PWA (only iPhone push needs one), sending email (Gmail MCP has no send tool).
+
+## Build order
+| # | Card | Status | Branch | New migration? | Ask-first files? |
+|---|---|---|---|---|---|
+| 1 | C8 Clear tool errors and cut-off replies | In review (PR) | `fix/tool-states` | No | No |
+| 2 | C6 Rename chats | Next | | No | No |
+| 3 | S2 Today/Upcoming home screen | Planned | | No | No |
+| 4 | S3 AI edits tasks and events | Planned | | No | Yes: `policy.ts` |
+| 5 | M1 Reply survives closing the tab | Planned | | Yes | Maybe |
+| 6 | S1 Own task data | Planned | | Yes | No |
+| 7 | M2 Edit messages, with branches | Planned | | Yes | No |
+| 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
+| – | Push reminders (daily digest) | **Shelved** | `push-reminders` | Yes | No |
+
+Why this order: the smallest and safest first, the most visible value for students next, and the schema changes last.
+
+## Cards
+
+### C8 Clear tool errors and cut-off replies (batch 1)
+- Done in four commits: `src/lib/mcp/tool-errors.ts` replaces "Unknown tool" with the real reason (no Google connection, not allowed, not loaded, timed out). A call left `running` shows "⚠ cut off before it finished. Check whether it ran." A stream that ends without "done", when nobody pressed Stop, shows "(cut off)" with Retry.
+- Not touched: `claimToolCall`, `settleToolCall`, `policy.ts`, the schema.
+- Decided (2026-12-22): after a cut-off, Retry stays, but if a tool that changes something had started, the card says "Some actions may already have run. Check them before retrying." Retrying could otherwise repeat it, because a cut-off turn isn't saved and Gemini doesn't see the call.
+- Decided: a cut-off approval stream has no Retry (an approval can't be decided twice), so it says "Reload to see what was saved."
+- Accepted: on page load a call saved as `running` shows as cut off, also during the ~45 s an approved call is still running in another tab. The words stay true; a precise fix needs an approval timestamp column.
+- The end-of-stream rules live in `status.ts` (`endWithoutDone`, `cutOffText`, `isAction`) and the saved-row mapping in `labels.ts` (`savedToolState`), with tests.
+- Later: "not available right now. Try again in a minute." is also shown when Discord isn't set up, where waiting won't help.
+- Later: C8b shows tool cards and text in the order they happened (render from `message.parts`). C8c adds Gemini thought summaries (`includeThoughts`), collapsed and never saved as the reply.
+
+### C6 Rename chats
+- `PATCH /api/conversations/[id]` already accepts `title` (trimmed, 1–100 characters). Only the UI is missing.
+- A ⋮ button per row opens a menu (native popover) with Rename and Delete. Rename edits inline: Enter saves, Esc cancels. Delete asks in a `<dialog>`, not `window.confirm`.
+- Strip invisible characters (`\p{Cf}`, such as U+200B) before the empty check, on the server too.
+- Update the list at once, and undo the change if the request fails.
+- Open: should duplicate names be refused? The spec says yes; the recommendation is to allow them, as ChatGPT, Claude and Gemini do.
+
+### S2 Today/Upcoming home screen
+- An empty chat shows overdue, today and upcoming items (tasks and this week's events) instead of the suggestion chips. The message box stays below it, and one or two chips remain.
+- Read Google directly in a server component inside `<Suspense>`, with no Gemini call and no S1. It works even when Gemini is down.
+- An expired Google token shows a "Reconnect Google" empty state.
+- The due and overdue counting already exists as `countDue` in `src/lib/push/digest.ts` on the `push-reminders` branch. Bring it over with `git checkout push-reminders -- src/lib/push/digest.ts src/lib/push/digest.test.ts`.
+- Not in scope: WBS, Gantt or task breakdowns.
+
+### S3 AI edits tasks and events
+- Calendar: `update_event`, `delete_event` and `respond_to_event` already exist on Google's Calendar MCP (`docs/mcp-tools-snapshot.json`); add them to the allowlist in `registry.ts`.
+- Tasks: add `tasks_update` and `tasks_delete` to `src/mcp-server/tasks.ts`.
+- Risk (`policy.ts`, ask first): updating or deleting an event with guests is high risk, because guests get emails (`sendUpdates`). Deletes can't be undone.
+- Open: should deletes need approval even in Allow all?
+- Add approval-card text (`summarizeCall`) and result cards for each new tool.
+
+### M1 Reply survives closing the tab
+- Verify first: alt-tab, minimizing and switching chats inside the app should already keep streaming, because Cache Components keeps up to 3 pages alive.
+- The gap: `/api/chat` passes `request.signal` to the loop, so a reload, closing the tab or **New chat** (a full page load) stops the reply.
+- The plan: finish the turn on the server with `after()`, make Stop its own request, add a `streaming` message status (migration), and have the client poll the database when you come back. No Redis.
+- The limit: the 60 s `maxDuration` still applies.
+
+### S1 Own task data
+- A Neon copy of the user's Google Tasks: faster S2, a place for C3's reminder time, a change history.
+- Risk: two sources of truth. The Tasks API has no change notifications, so re-read on page load or on a schedule with `updatedMin`.
+- Open: a current copy (one row per Google task, updated in place) or an append-only change log? Duplicates: warn, don't refuse.
+
+### M2 Edit messages, with branches (`<1/2>`)
+- `message.parent_id` (a tree) plus an active leaf per conversation. History sent to Gemini follows only the active path.
+- A branch does not undo actions that already ran (tasks, events, Discord posts); say so in the UI. Expire approvals waiting on an inactive branch.
+
+### C3 Reminders at an exact time
+- Facts: Google Tasks stores a due *date* only. Hobby cron runs once a day, so minute-level timing needs an outside scheduler (Upstash QStash, or a Vercel Pro cron). Google Calendar already reminds about events.
+- Open, with suggested answers in brackets:
+  1. What gets reminded: tasks, events, or both? (Tasks)
+  2. Who sets the time: the user per task, a default, or the AI from "remind me at 3 PM"? (A daily default first)
+  3. How exact: to the minute, or within 15 minutes? (15 minutes)
+  4. Where: push, Discord DM, or email? (Push, building on the shelved digest)
+  5. If the task is done before the time? (Skip it silently)
+  6. Snooze or repeat? (Not in version 1)
+  7. Time zone: Manila, or per user? (Manila for now)
+
+### Push reminders (shelved)
+- Branch `push-reminders`, commit `24fdf10`: `src/lib/push/digest.ts` and its tests (pure: tasks → counts → notification text). Nothing else was built. Local only, never pushed.
+- Full scope: docs/push-reminders-scope.md (service worker, subscribe button, `push_subscription` table, daily cron, `web-push`).
+- Resume after S2, together with the C3 answers.
+
+## Housekeeping
+- Rotate the Discord bot token and the Neon database password.
+- Google OAuth is in Testing mode: test users are added by hand, and access expires after 7 days without signing in.
+- Calendar and Gmail MCP are Developer Preview: only users in the enrolled Workspace domain can use them.
+
+## Card template
+```
+### <ID> <Name>
+- Scope: what it includes.
+- Behavior: what the user does → what happens, including empty and error cases.
+- Boundaries: what it must not do or touch.
+- Done means: how we know it works.
+- Open: questions to answer before coding.
+```

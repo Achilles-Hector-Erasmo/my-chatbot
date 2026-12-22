@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { ChatView } from "@/components/chat/ChatView";
+import { savedToolState } from "@/components/chat/labels";
 import type { ToolItem } from "@/components/chat/ToolCard";
 import { getConversation, listMessages, listToolCalls } from "@/lib/db/queries";
 import { summarizeCall } from "@/lib/mcp/display";
@@ -49,5 +50,5 @@ function toToolItem({ id, tool, input, risk, status, display, error }: ToolCallR
     const summary = summarizeCall(tool, input as Record<string, unknown>);
     return { id, tool, status, display, approval: { risk, summary, input } };
   }
-  return { id, tool, status: status === "succeeded" ? "succeeded" : "failed", display, error };
+  return { id, tool, display, ...savedToolState(status, error) }; // "running" here shows as cut off (C8)
 }

@@ -12,7 +12,7 @@ export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
-  status: "complete" | "interrupted" | "awaiting_approval" | "streaming";
+  status: "complete" | "interrupted" | "awaiting_approval" | "streaming" | "cut_off"; // cut_off: browser only, never stored as a status
   tools?: ToolItem[];
 };
 
@@ -87,6 +87,7 @@ export function MessageList({ messages, busy, onDecide, onSuggest, active }: Pro
               </p>
             )}
             {m.status === "interrupted" && <span className="text-xs text-muted">(stopped)</span>}
+            {m.status === "cut_off" && <span className="text-xs text-muted">(cut off)</span>}
           </div>
         ))}
         <div ref={endRef} />

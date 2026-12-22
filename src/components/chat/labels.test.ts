@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { toolLabel, toolLine, whoIsAffected } from "./labels";
+import { INTERRUPTED, savedToolState, toolLabel, toolLine, whoIsAffected } from "./labels";
+
+describe("savedToolState", () => {
+  it("shows a call still running in the database as cut off, never as plain failed", () => {
+    expect(savedToolState("running", null)).toEqual({ status: "failed", error: INTERRUPTED });
+    expect(savedToolState("approved", null)).toEqual({ status: "failed", error: INTERRUPTED });
+  });
+
+  it("keeps finished calls and their saved error", () => {
+    expect(savedToolState("succeeded", null)).toEqual({ status: "succeeded", error: null });
+    expect(savedToolState("failed", "HTTP 500")).toEqual({ status: "failed", error: "HTTP 500" });
+    expect(savedToolState("rejected", "Rejected.")).toEqual({ status: "failed", error: "Rejected." });
+  });
+});
 
 describe("toolLabel", () => {
   it("uses the friendly name, or the raw one for unknown tools", () => {
@@ -18,6 +31,14 @@ describe("toolLine", () => {
     expect(toolLine("failed", "Create task", "Rejected.")).toEqual({ icon: "–", text: "Create task: cancelled", tone: "muted" });
     expect(toolLine("failed", "Create task", "Stopped.").tone).toBe("muted");
     expect(toolLine("failed", "Create task", "Skipped: a new message was sent.").tone).toBe("muted");
+  });
+
+  it("shows a cut-off call as a warning, without claiming it failed", () => {
+    expect(toolLine("failed", "Create task", INTERRUPTED)).toEqual({
+      icon: "⚠",
+      text: "Create task: cut off before it finished. Check whether it ran.",
+      tone: "error",
+    });
   });
 
   it("shows real failures as errors", () => {

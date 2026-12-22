@@ -16,7 +16,7 @@ import { toolLabel } from "./labels";
 import { notifyConversationsChanged } from "./ConversationLinks";
 import { MessageList, type ChatMessage } from "./MessageList";
 import { ModePicker } from "./ModePicker";
-import { outcomeText, statusText, STILL_WORKING_MS, type Phase } from "./status";
+import { cutOffText, endWithoutDone, isAction, outcomeText, statusText, STILL_WORKING_MS, type Phase } from "./status";
 import type { ToolItem } from "./ToolCard";
 
 type Props = { conversationId?: string; initialMessages: ChatMessage[]; initialMode?: ApprovalMode };
@@ -65,6 +65,8 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
     setStreaming(true);
     enter(targetId, { kind: "sending" });
     let settled = false;
+    let started = false; // the server answered and the stream began: ending without "done" now means cut off
+    let actionStarted = false; // a tool that changes something began: a Retry could do it twice
     let writing = false; // text-delta arrives per chunk: only the first one changes the phase
     const to = (phase: Phase) => {
       writing = phase.kind === "writing";
@@ -77,14 +79,15 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
     const updateTool = (id: string, patch: Partial<ToolItem>) =>
       update((t) => ({ ...t, tools: t.tools?.map((tool) => (tool.id === id ? { ...tool, ...patch } : tool)) }));
 
-    // Finish the message, or remove it if nothing ever arrived. Tools still running were cut off.
+    // Finish the message, or remove it if nothing ever arrived. Tools still running were stopped (Stop) or cut off.
     const settle = (patch: Partial<ChatMessage>) => {
       settled = true;
+      const unfinished = endWithoutDone(started, controller.signal.aborted).toolError;
       setMessages((m) =>
         m.flatMap((msg) => {
           if (msg.id !== targetId) return [msg];
           if (!msg.content && !msg.tools?.length) return [];
-          const tools = msg.tools?.map((t) => (t.status === "running" ? { ...t, status: "failed" as const, error: "Stopped." } : t));
+          const tools = msg.tools?.map((t) => (t.status === "running" ? { ...t, status: "failed" as const, error: unfinished } : t));
           return [{ ...msg, ...patch, tools }];
         }),
       );
@@ -106,6 +109,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
         const data = await res.json().catch(() => null);
         throw new Error(data?.error ?? `Request failed (${res.status})`);
       }
+      started = true;
       to({ kind: "thinking" });
 
       for await (const event of readEvents(res)) {
@@ -122,6 +126,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
             break;
           case "tool-start": // a new call, or an approved card that now runs
             to({ kind: "running", label: toolLabel(event.tool) });
+            if (isAction(event.tool)) actionStarted = true;
             update((t) => ({
               ...t,
               tools: t.tools?.some((tool) => tool.id === event.toolCallId)
@@ -168,9 +173,17 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
         }
       }
     } catch (e) {
-      if (!controller.signal.aborted) setFailure({ message: e instanceof Error ? e.message : "Something went wrong.", retryText });
+      // Before the stream began, show the request's own error. Mid-stream, the browser's message ("network error")
+      // says little: finally shows the cut-off text instead.
+      if (!controller.signal.aborted && !started) setFailure({ message: e instanceof Error ? e.message : "Something went wrong.", retryText });
     } finally {
-      if (!settled) settle({ status: "interrupted" });
+      if (!settled) {
+        // No "done" and nobody pressed Stop: the server hit its time limit or the connection dropped.
+        const end = endWithoutDone(started, controller.signal.aborted);
+        settle({ status: end.status });
+        // Keep the server's own "error" message if one arrived; otherwise say it was cut off.
+        if (end.status === "cut_off") setFailure((f) => f ?? { message: cutOffText(!!retryText, actionStarted), retryText });
+      }
       enter(targetId, null);
       setStreaming(false);
       abortRef.current = null;
@@ -183,7 +196,9 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
     setMessages((m): ChatMessage[] => [
       ...m.map(skipPending),
       // On Retry the failed message is still the last bubble: don't show it twice (the server skips it the same way).
-      ...(retry && isRepeatOf(m.at(-1), text)
+      // A cut-off reply stays visible (its tools may have run), so look past it. The server may have saved part of it
+      // (a dropped connection) or nothing (the time limit); in the first case a reload can show the question twice.
+      ...(retry && isRepeatOf(m.at(-1)?.status === "cut_off" ? m.at(-2) : m.at(-1), text)
         ? []
         : [{ id: crypto.randomUUID(), role: "user" as const, content: text, status: "complete" as const }]),
       { id: draftId, role: "assistant", content: "", status: "streaming" },
