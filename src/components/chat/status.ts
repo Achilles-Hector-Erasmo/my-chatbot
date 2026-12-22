@@ -1,6 +1,8 @@
-// What a streaming reply is doing right now, as one short line (shown in the reply and read by screen readers).
-// Pure, so it can be tested without a browser.
+// What a streaming reply is doing right now, as one short line (shown in the reply and read by screen readers),
+// and how a reply that ended early is shown. Pure, so it can be tested without a browser.
+import { classifyRisk } from "@/lib/mcp/policy";
 import type { StreamEvent } from "@/lib/stream/types";
+import { INTERRUPTED } from "./labels";
 
 export type Phase =
   | { kind: "sending" } // request sent, server hasn't answered yet
@@ -9,6 +11,11 @@ export type Phase =
   | { kind: "writing" }; // text is arriving
 
 export const STILL_WORKING_MS = 10_000; // no new phase for this long: say so
+
+// The stream ended without "done" and nobody pressed Stop: the server hit its time limit or lost the connection. C8.
+export const CUT_OFF = "The reply was cut off before it finished. Please try again.";
+export const CUT_OFF_ACTED = "The reply was cut off. Some actions may already have run. Check them before retrying.";
+export const CUT_OFF_NO_RETRY = "The reply was cut off before it finished. Reload to see what was saved.";
 
 export function statusText(phase: Phase, slow: boolean): string {
   const text =
@@ -27,4 +34,25 @@ export function outcomeText(status: Extract<StreamEvent, { type: "done" }>["stat
   if (status === "awaiting_approval") return "Waiting for your approval.";
   if (status === "interrupted") return "Reply stopped.";
   return "Reply ready.";
+}
+
+/** A stream that ended without "done". started: the server answered. stopped: the user pressed Stop.
+ *  status labels the reply; toolError replaces the status of calls still shown as running. */
+export function endWithoutDone(started: boolean, stopped: boolean) {
+  return {
+    status: started && !stopped ? ("cut_off" as const) : ("interrupted" as const),
+    toolError: stopped ? "Stopped." : INTERRUPTED,
+  };
+}
+
+/** The tool changes something (a task, an event, a draft, a Discord post). Once one starts, it may have run,
+ *  even if it then timed out: Google can finish the change after we stop waiting. */
+export function isAction(tool: string): boolean {
+  return classifyRisk(tool, {}) !== "read_only";
+}
+
+/** The ErrorCard text for a cut-off reply. Retrying after an action started could do it twice, so warn first. */
+export function cutOffText(canRetry: boolean, actionStarted: boolean): string {
+  if (!canRetry) return CUT_OFF_NO_RETRY; // an approval can't be decided twice; the saved state shows after a reload
+  return actionStarted ? CUT_OFF_ACTED : CUT_OFF;
 }
