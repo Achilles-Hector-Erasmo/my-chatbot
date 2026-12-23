@@ -5,7 +5,7 @@ import type { ToolDisplay } from "../stream/types";
 // summarizeCall: the one-line text on an approval card. Phase 4 (tasks: 4c, calendar event + Gmail draft: 4e, Discord: 4f).
 // Every field is optional: this data comes from preview APIs, so a missing field must not crash the chat.
 type When = { date?: string; dateTime?: string };
-type GEvent = { summary?: string; start?: When; end?: When; location?: string; htmlLink?: string };
+export type GEvent = { summary?: string; start?: When; end?: When; location?: string; htmlLink?: string };
 type GMessage = { id?: string; sender?: string; subject?: string; date?: string; snippet?: string; plaintextBody?: string };
 type GTask = { id: string; title: string; due?: string; status: string };
 type GDraft = { toRecipients?: string[]; subject?: string; viewUrl?: string };
@@ -14,7 +14,8 @@ type Post = { channel?: string; messageId?: string; timestamp?: string }; // fro
 const when = (w?: When) => w?.dateTime ?? w?.date ?? "";
 const httpsOnly = (url?: string) => (url?.startsWith("https://") ? url : undefined); // never javascript: links
 
-const event = (e: GEvent) => ({
+/** One Google Calendar event → an "events" item. The MCP server and the REST API use the same field names. */
+export const toEvent = (e: GEvent) => ({
   title: e.summary || "(no title)",
   start: when(e.start),
   end: when(e.end),
@@ -36,10 +37,10 @@ export function toDisplay(tool: string, output: unknown): ToolDisplay | null {
   switch (tool) {
     case "list_events":
     case "search_events":
-      return { kind: "events", items: (o.events ?? []).map(event) };
+      return { kind: "events", items: (o.events ?? []).map(toEvent) };
     case "get_event":
     case "create_event": // the new event, in the same card as list_events
-      return { kind: "events", items: [event(o as GEvent)] };
+      return { kind: "events", items: [toEvent(o as GEvent)] };
     case "search_threads": // one row per thread: its newest message
       return { kind: "emails", items: (o.threads ?? []).flatMap((t) => (t.messages ?? []).slice(-1).map(email)) };
     case "get_thread":

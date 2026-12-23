@@ -1,6 +1,6 @@
 # Scope: push reminders ("what's due today") for my-chatbot
 
-Status: **shelved (2026-12-22).** Step 1 (`digest.ts` + tests) is done on branch `push-reminders`, commit `24fdf10`, local only.
+Status: **shelved (2026-12-22).** Step 1 (`digest.ts` + tests) is done and on `main`, commit `24fdf10`.
 Resume after S2 (see docs/roadmap.md), together with the C3 answers. Written 2026-12-15.
 Use this file as the context for the build session (prompt → context → agentic coding).
 
@@ -8,7 +8,7 @@ Use this file as the context for the build session (prompt → context → agent
 The panel's feedback asked for deadline notifications. A productivity assistant should remind the user, not only answer when it is opened. Desktop and Android work without a PWA manifest. iPhone needs one (push only works for apps added to the Home Screen); it is not in the repo yet.
 
 ## Branch
-- Build on `push-reminders` (rebase it on `main` first). Nothing reaches `main` until the whole feature works.
+- Start a new branch from `main`, which already has step 1. Nothing else reaches `main` until the whole feature works.
 - Ask before `npm run db:migrate`: `.env.local` may point at the same database as the live app.
 
 ## The MVP: one daily digest
