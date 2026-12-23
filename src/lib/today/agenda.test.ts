@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, groupTasks } from "./agenda";
+import { addDays, endOfUpcoming, groupTasks } from "./agenda";
 
 const TODAY = "2026-12-23";
 const open = (title: string, due?: string) => ({ title, due, status: "needsAction" });
@@ -19,6 +19,12 @@ describe("addDays", () => {
     ["2028-02-28", 1, "2028-02-29"], // leap year
   ])("%s + %i days = %s", (date, days, expected) => {
     expect(addDays(date, days)).toBe(expected);
+  });
+});
+
+describe("endOfUpcoming", () => {
+  it("is the end of the 7th day in Manila, so events and tasks cover the same days", () => {
+    expect(endOfUpcoming("2026-12-23").toISOString()).toBe("2026-12-30T16:00:00.000Z"); // Dec 31, 00:00 in Manila
   });
 });
 

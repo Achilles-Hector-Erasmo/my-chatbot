@@ -14,6 +14,10 @@ export function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** When the last upcoming day ends: midnight in Manila (UTC+8 all year) after day `days`. */
+export const endOfUpcoming = (today: string, days = UPCOMING_DAYS): Date =>
+  new Date(`${addDays(today, days + 1)}T00:00:00+08:00`);
+
 /** Open tasks that are overdue, due today, or due in the next `days` days, earliest first. Undated tasks are left out. */
 export function groupTasks<T extends Task>(tasks: T[], today: string, days = UPCOMING_DAYS): TaskGroups<T> {
   const last = addDays(today, days);
