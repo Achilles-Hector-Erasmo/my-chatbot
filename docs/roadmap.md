@@ -1,5 +1,6 @@
 # Roadmap and status
-Last updated: 2026-12-22. Update this file in the same PR as the change it describes.
+Last updated: 2026-12-23. Update this file in the same PR as the change it describes.
+Detailed plans for the next batches (files, commits, checks, decisions): `docs/plans/`. Read the card's plan before starting it.
 
 ## Where things stand
 - `main` is the presented version (tag `presentation-12-17-2026`), live on Vercel. It meets the original brief.
@@ -9,11 +10,11 @@ Last updated: 2026-12-22. Update this file in the same PR as the change it descr
 ## Build order
 | # | Card | Status | Branch | New migration? | Ask-first files? |
 |---|---|---|---|---|---|
-| 1 | C8 Clear tool errors and cut-off replies | In review (PR) | `fix/tool-states` | No | No |
-| 2 | C6 Rename chats | Next | | No | No |
-| 3 | S2 Today/Upcoming home screen | Planned | | No | No |
-| 4 | S3 AI edits tasks and events | Planned | | No | Yes: `policy.ts` |
-| 5 | M1 Reply survives closing the tab | Planned | | Yes | Maybe |
+| 1 | C8 Clear tool errors and cut-off replies | **Done** (PR #19) | `fix/tool-states` | No | No |
+| 2 | C6 Rename chats | Next; plan ready | `feat/rename-chats` | No | No |
+| 3 | S2 Today/Upcoming home screen | Plan ready | `feat/today-screen` | No | No |
+| 4 | S3 AI edits tasks and events | Plan ready; decisions needed | `feat/edit-tools` | No | Yes: `policy.ts` |
+| 5 | M1 Reply survives closing the tab | Plan ready; measure first | `feat/background-replies` | Yes | Maybe |
 | 6 | S1 Own task data | Planned | | Yes | No |
 | 7 | M2 Edit messages, with branches | Planned | | Yes | No |
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
@@ -39,6 +40,7 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Strip invisible characters (`\p{Cf}`, such as U+200B) before the empty check, on the server too.
 - Update the list at once, and undo the change if the request fails.
 - Open: should duplicate names be refused? The spec says yes; the recommendation is to allow them, as ChatGPT, Claude and Gemini do.
+- Plan: docs/plans/c6-rename-chats.md
 
 ### S2 Today/Upcoming home screen
 - An empty chat shows overdue, today and upcoming items (tasks and this week's events) instead of the suggestion chips. The message box stays below it, and one or two chips remain.
@@ -46,19 +48,25 @@ Why this order: the smallest and safest first, the most visible value for studen
 - An expired Google token shows a "Reconnect Google" empty state.
 - The due and overdue counting already exists as `countDue` in `src/lib/push/digest.ts` on the `push-reminders` branch. Bring it over with `git checkout push-reminders -- src/lib/push/digest.ts src/lib/push/digest.test.ts`.
 - Not in scope: WBS, Gantt or task breakdowns.
+- Open: "upcoming" = 7 days? Events too? Undated tasks? Clicking an item? (See the plan.)
+- Plan: docs/plans/s2-today-screen.md
 
 ### S3 AI edits tasks and events
 - Calendar: `update_event`, `delete_event` and `respond_to_event` already exist on Google's Calendar MCP (`docs/mcp-tools-snapshot.json`); add them to the allowlist in `registry.ts`.
 - Tasks: add `tasks_update` and `tasks_delete` to `src/mcp-server/tasks.ts`.
 - Risk (`policy.ts`, ask first): updating or deleting an event with guests is high risk, because guests get emails (`sendUpdates`). Deletes can't be undone.
 - Open: should deletes need approval even in Allow all?
+- Found while planning: Google's event tools take only an `eventId`, so `classifyRisk` can't see existing guests, and the card can't show the event's title. Open: rate all event edits high (simple), or look the event up with `get_event` first (exact, more work)?
+- Also update `system-prompt.ts` ("You can't change … or delete anything else") and the Allow all warning's list.
 - Add approval-card text (`summarizeCall`) and result cards for each new tool.
+- Plan: docs/plans/s3-edit-tools.md
 
 ### M1 Reply survives closing the tab
 - Verify first: alt-tab, minimizing and switching chats inside the app should already keep streaming, because Cache Components keeps up to 3 pages alive.
 - The gap: `/api/chat` passes `request.signal` to the loop, so a reload, closing the tab or **New chat** (a full page load) stops the reply.
 - The plan: finish the turn on the server with `after()`, make Stop its own request, add a `streaming` message status (migration), and have the client poll the database when you come back. No Redis.
 - The limit: the 60 s `maxDuration` still applies.
+- Plan: docs/plans/m1-background-replies.md (starts with a no-code measurement step)
 
 ### S1 Own task data
 - A Neon copy of the user's Google Tasks: faster S2, a place for C3's reminder time, a change history.
