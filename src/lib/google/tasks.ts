@@ -1,6 +1,7 @@
 import "server-only";
 
-// The one place that talks to the Google Tasks REST API (plain fetch). Used by our MCP tools (src/mcp-server/tasks.ts).
+// The one place that talks to the Google Tasks REST API (plain fetch). Used by our MCP tools (src/mcp-server/tasks.ts)
+// and the home screen (src/components/today/TodayPanel.tsx).
 export const TASKS_URL = "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks"; // @default = the user's main list
 
 export type GoogleTask = { id: string; title?: string; notes?: string; due?: string; status: string };
@@ -22,10 +23,17 @@ export const fetchTasks = (token: string, url: string | URL, init: RequestInit =
     signal: AbortSignal.timeout(15_000),
   });
 
-/** The user's tasks (the first 50). Throws when Google refuses; the message names the HTTP status. */
-export async function listTasks(token: string, { showCompleted = false }: { showCompleted?: boolean } = {}) {
+type ListOptions = {
+  showCompleted?: boolean;
+  limit?: number; // Google's maximum is 100
+  dueMax?: string; // YYYY-MM-DD. Google doesn't say if that day itself counts, so ask for a day more than you need
+};
+
+/** The user's tasks, in no useful order. Throws when Google refuses; the message names the HTTP status. */
+export async function listTasks(token: string, { showCompleted = false, limit = 50, dueMax }: ListOptions = {}) {
   const url = new URL(TASKS_URL);
-  url.searchParams.set("maxResults", "50");
+  url.searchParams.set("maxResults", String(limit));
+  if (dueMax) url.searchParams.set("dueMax", `${dueMax}T00:00:00.000Z`);
   url.searchParams.set("showCompleted", String(showCompleted));
   url.searchParams.set("showHidden", String(showCompleted)); // tasks ticked off in Google's own apps are "hidden"
 
