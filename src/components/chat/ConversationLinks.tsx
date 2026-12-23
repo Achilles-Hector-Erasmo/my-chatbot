@@ -5,6 +5,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { cleanTitle, EMPTY_TITLE } from "@/lib/title";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ConversationRow } from "./ConversationRow";
 
 const CHANGED = "conversations-changed";
@@ -15,6 +16,7 @@ type Item = { id: string; title: string };
 export function ConversationLinks({ initialItems }: { initialItems: Item[] }) {
   const pathname = usePathname();
   const [items, setItems] = useState(initialItems);
+  const [confirming, setConfirming] = useState<Item | null>(null); // the chat the delete dialog asks about
   const [deleting, setDeleting] = useState<string | null>(null);
   const [renameError, setRenameError] = useState<{ id: string; text: string } | null>(null);
 
@@ -49,8 +51,7 @@ export function ConversationLinks({ initialItems }: { initialItems: Item[] }) {
     }
   }
 
-  async function remove({ id, title }: Item) {
-    if (!window.confirm(`Delete "${title}"? This can't be undone.`)) return;
+  async function remove({ id }: Item) {
     setDeleting(id);
     try {
       const res = await fetch(`/api/conversations/${id}`, { method: "DELETE" });
@@ -80,10 +81,22 @@ export function ConversationLinks({ initialItems }: { initialItems: Item[] }) {
             busy={deleting === c.id}
             error={renameError?.id === c.id ? renameError.text : undefined}
             onRename={(raw) => rename(c, raw)}
-            onDelete={() => remove(c)}
+            onDelete={() => setConfirming(c)}
           />
         ))}
       </ul>
+      {/* Inside the sidebar on purpose: on phones, a dialog outside it would close the drawer */}
+      <ConfirmDialog
+        open={confirming !== null}
+        title="Delete this chat?"
+        text={`"${confirming?.title ?? ""}" and its messages will be deleted. This can't be undone.`}
+        confirmLabel="Delete"
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          setConfirming(null);
+          if (confirming) remove(confirming);
+        }}
+      />
     </nav>
   );
 }
