@@ -5,10 +5,11 @@ import { z } from "zod";
 import { deleteConversation, updateConversation } from "@/lib/db/queries";
 import { approvalMode } from "@/lib/db/schema";
 import { getUser } from "@/lib/session";
+import { cleanTitle, EMPTY_TITLE } from "@/lib/title";
 
 const Patch = z
   .object({
-    title: z.string().trim().min(1).max(100).optional(),
+    title: z.string().optional(), // cleaned below by cleanTitle
     approvalMode: z.enum(approvalMode.enumValues).optional(),
     confirmAllowAll: z.literal(true).optional(), // the UI sends it only after the warning dialog
   })
@@ -21,7 +22,9 @@ export async function PATCH(request: Request, ctx: RouteContext<"/api/conversati
 
   const parsed = Patch.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: z.prettifyError(parsed.error) }, { status: 400 });
-  const { title, approvalMode: mode } = parsed.data;
+  const { title: rawTitle, approvalMode: mode } = parsed.data;
+  const title = rawTitle === undefined ? undefined : cleanTitle(rawTitle);
+  if (title === null) return Response.json({ error: EMPTY_TITLE }, { status: 400 });
 
   // Waiting cards keep needing a decision; the new mode applies from the next tool call on (plan §5.3 step 8).
   const { id } = await ctx.params;
