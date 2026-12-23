@@ -32,4 +32,6 @@ function Line({ className, d }: IconProps & { d: string }) {
 }
 export const MenuIcon = (p: IconProps) => <Line {...p} d="M4 6h16M4 12h16M4 18h16" />;
 export const PlusIcon = (p: IconProps) => <Line {...p} d="M12 5v14M5 12h14" />;
+export const MoreIcon = (p: IconProps) => <Line {...p} d="M12 5h.01M12 12h.01M12 19h.01" />;
+export const PencilIcon = (p: IconProps) => <Line {...p} d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3" />;
 export const TrashIcon = (p: IconProps) => <Line {...p} d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />;
