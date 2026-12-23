@@ -1,12 +1,11 @@
 import "server-only";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { fetchTasks, listTasks, TASKS_URL, toTask, type GoogleTask } from "@/lib/google/tasks";
 
 // Google Tasks tools via the REST API (plain fetch). Plan §9b. tasks_list: Phase 3. tasks_create, tasks_complete: Phase 4.
 // The two write tools are NOT in the registry allowlist yet, so Gemini can't see them until approvals exist (Phase 4c).
-const TASKS_URL = "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks"; // @default = the user's main list
-
-type GoogleTask = { id: string; title?: string; notes?: string; due?: string; status: string };
+// The URL, the fetch helper and the list reader live in src/lib/google/tasks.ts.
 
 const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
 const ok = (result: Record<string, unknown>) => ({
@@ -14,24 +13,7 @@ const ok = (result: Record<string, unknown>) => ({
   structuredContent: result,
 });
 
-// Only the fields we use. Google stores due dates as "2026-11-27T00:00:00.000Z", but only the date counts.
-const toTask = (t: GoogleTask) => ({
-  id: t.id,
-  title: t.title || "(untitled)",
-  notes: t.notes,
-  due: t.due?.slice(0, 10),
-  status: t.status,
-});
-
 export function registerTasks(server: McpServer, googleToken: string) {
-  // Every call to Google: the user's token, JSON, and a 15 s time limit.
-  const google = (url: string | URL, init: RequestInit = {}) =>
-    fetch(url, {
-      ...init,
-      headers: { Authorization: `Bearer ${googleToken}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(15_000),
-    });
-
   server.registerTool(
     "tasks_list",
     {
@@ -41,17 +23,8 @@ export function registerTasks(server: McpServer, googleToken: string) {
       inputSchema: { showCompleted: z.boolean().optional().describe("Include completed tasks. Default: false.") },
       annotations: { readOnlyHint: true },
     },
-    async ({ showCompleted = false }) => {
-      const url = new URL(TASKS_URL);
-      url.searchParams.set("maxResults", "50");
-      url.searchParams.set("showCompleted", String(showCompleted));
-      url.searchParams.set("showHidden", String(showCompleted)); // tasks ticked off in Google's own apps are "hidden"
-
-      const res = await google(url);
-      if (!res.ok) return fail(`Google Tasks returned HTTP ${res.status}.`);
-      const { items = [] } = (await res.json()) as { items?: GoogleTask[] };
-      return ok({ tasks: items.map(toTask) });
-    },
+    // If Google refuses, listTasks throws and the MCP SDK turns that into an error result with the same message.
+    async ({ showCompleted }) => ok({ tasks: await listTasks(googleToken, { showCompleted }) }),
   );
 
   server.registerTool(
@@ -67,7 +40,7 @@ export function registerTasks(server: McpServer, googleToken: string) {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     async ({ title, notes, due }) => {
-      const res = await google(TASKS_URL, {
+      const res = await fetchTasks(googleToken, TASKS_URL, {
         method: "POST",
         body: JSON.stringify({ title, notes, due: due ? `${due}T00:00:00.000Z` : undefined }),
       });
@@ -86,7 +59,7 @@ export function registerTasks(server: McpServer, googleToken: string) {
     },
     async ({ taskId }) => {
       // The id comes from Gemini, so encode it: "a/../b" must stay one path segment, not change the URL.
-      const res = await google(`${TASKS_URL}/${encodeURIComponent(taskId)}`, {
+      const res = await fetchTasks(googleToken, `${TASKS_URL}/${encodeURIComponent(taskId)}`, {
         method: "PATCH", // PATCH changes only the fields we send
         body: JSON.stringify({ status: "completed" }),
       });
