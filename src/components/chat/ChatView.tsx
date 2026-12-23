@@ -4,7 +4,7 @@
 // Phase 4: the approval-mode picker sits bottom-left inside the message box. A new chat sends its mode with the first message.
 // A failed reply shows an ErrorCard; its Retry resends the same text without adding a second user bubble.
 // While streaming, the reply shows its phase (Sending → Thinking → Running: tool → Writing); one sr-only region reads it.
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ApprovalMode } from "@/lib/mcp/policy";
 import { readEvents } from "@/lib/stream/parse";
@@ -19,7 +19,12 @@ import { ModePicker } from "./ModePicker";
 import { cutOffText, endWithoutDone, isAction, outcomeText, statusText, STILL_WORKING_MS, type Phase } from "./status";
 import type { ToolItem } from "./ToolCard";
 
-type Props = { conversationId?: string; initialMessages: ChatMessage[]; initialMode?: ApprovalMode };
+type Props = {
+  conversationId?: string;
+  initialMessages: ChatMessage[];
+  initialMode?: ApprovalMode;
+  emptyState?: ReactNode; // shown until the first message: the Today panel, rendered on the server
+};
 
 // The server skips approvals nobody decided on once a new message is sent (expirePendingToolCalls). Show the same.
 const skipPending = (msg: ChatMessage): ChatMessage => ({
@@ -29,7 +34,7 @@ const skipPending = (msg: ChatMessage): ChatMessage => ({
   ),
 });
 
-export function ChatView({ conversationId, initialMessages, initialMode = "ask" }: Props) {
+export function ChatView({ conversationId, initialMessages, initialMode = "ask", emptyState }: Props) {
   const router = useRouter();
   const [messages, setMessages] = useState(initialMessages);
   const [streaming, setStreaming] = useState(false);
@@ -243,6 +248,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask" 
         busy={streaming}
         onDecide={decide}
         onSuggest={send}
+        emptyState={emptyState}
         active={active ? { id: active.id, status } : undefined}
       />
       {/* The one live region: screen readers hear the status, not every streamed word. */}

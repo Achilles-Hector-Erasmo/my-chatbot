@@ -2,8 +2,8 @@
 // Renders messages and their tool cards. The reply being streamed shows a status line (ChatView reads it aloud).
 // Auto-scroll follows new text only while the user is at the bottom; scrolling up to read stops it.
 // Messages sit in a centred column (about 70 characters a line); the scroll area stays full width.
-// An empty chat shows suggestions: read-only questions, so they work in any approval mode.
-import { useEffect, useRef } from "react";
+// An empty chat shows emptyState (the Today panel) and two suggestions: read-only questions, so they work in any approval mode.
+import { useEffect, useRef, type ReactNode } from "react";
 import type { Decision } from "./ConfirmCard";
 import { Markdown } from "./Markdown";
 import { ToolCard, type ToolItem } from "./ToolCard";
@@ -22,13 +22,14 @@ type Props = {
   onDecide: (messageId: string, toolCallId: string, decision: Decision) => void;
   onSuggest: (text: string) => void;
   active?: { id: string; status: string }; // the message being streamed + its status line
+  emptyState?: ReactNode;
 };
 
 const NEAR_BOTTOM_PX = 80;
 
-const SUGGESTIONS = ["What's on my calendar this week?", "List my tasks", "What's due this week?", "Show my latest emails"];
+const SUGGESTIONS = ["List my tasks", "What's on my calendar this week?"];
 
-export function MessageList({ messages, busy, onDecide, onSuggest, active }: Props) {
+export function MessageList({ messages, busy, onDecide, onSuggest, active, emptyState }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
   const countRef = useRef(messages.length);
@@ -40,9 +41,15 @@ export function MessageList({ messages, busy, onDecide, onSuggest, active }: Pro
 
   if (messages.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-6 p-4">
-        <h1 className="text-center text-2xl font-medium">How can I help today?</h1>
-        <ul className="flex max-w-xl flex-wrap justify-center gap-2">
+      // Only the panel scrolls. The suggestions stay above the message box, so nothing moves when the panel loads.
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 md:pt-12">
+            <h1 className="text-center text-2xl font-medium">How can I help today?</h1>
+            {emptyState}
+          </div>
+        </div>
+        <ul className="flex shrink-0 flex-wrap justify-center gap-2 px-4 py-2">
           {SUGGESTIONS.map((s) => (
             <li key={s}>
               <button
