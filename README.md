@@ -3,6 +3,7 @@
 A chat app where Google Gemini reads and manages your **Google Calendar, Gmail and Google Tasks**, and posts to approved **Discord** channels, all through **MCP (Model Context Protocol) tools**. Every change goes through an approval step you control.
 
 - Sign in with Google (Better Auth); each user sees only their own chats.
+- A new chat opens with what's overdue, due today and coming up in the next 7 days (tasks and events).
 - Streaming chat with Gemini, saved conversation history (PostgreSQL + Drizzle ORM).
 - Tool results show as cards (events, emails, tasks, drafts, Discord posts).
 - Approval modes: **Ask** (approve every change), **Smart** (approve only changes that affect other people), **Allow all** (with a warning).
@@ -22,6 +23,8 @@ Next.js server ── /api/chat ──► Gemini (function calling)
    ▼
 PostgreSQL (Neon) via Drizzle: users, sessions, conversations, messages, tool calls (audit log)
 ```
+
+The home screen's Today panel (`src/components/today/TodayPanel.tsx`) reads Google Tasks and Google Calendar directly from the server, without Gemini or MCP, so it still loads when Gemini is down.
 
 | Tool | Server | Risk |
 |---|---|---|
@@ -155,7 +158,7 @@ All variables are validated with Zod at startup (`src/lib/env.ts`); the server r
 | `npm run lint` | ESLint |
 | `npm run db:generate` / `db:migrate` / `db:studio` | Drizzle Kit |
 
-Tests cover the risk policy, approval bookkeeping, tool-result display (including untrusted output), chat history conversion, date formatting, and our MCP server's Tasks and Discord tools (with a fake `fetch`).
+Tests cover the risk policy, approval bookkeeping, tool-result display (including untrusted output), chat history conversion, date formatting, the Today panel's grouping, the Google Calendar reader, and our MCP server's Tasks and Discord tools (with a fake `fetch`).
 
 ## Security
 
@@ -173,6 +176,8 @@ Tests cover the risk policy, approval bookkeeping, tool-result display (includin
 |---|---|
 | Gemini busy (429/500/503/504) or slow (no first chunk in 10 s) | Retries once (busy) or skips (slow), then moves down the `GEMINI_MODELS` chain and shows a notice; if every model is busy, says so (try again in a minute) |
 | Google sign-in expired or missing | "Reconnect Google" banner; chat still works without tools |
+| Home screen: no Google access | "Connect Google to see your tasks and events"; chat still works |
+| Home screen: Tasks or Calendar fails | "Couldn't load your tasks (or events) right now."; the other list still shows |
 | One MCP server down | Its tools are skipped; the others keep working |
 | Tool fails | The card shows the error; Gemini is told and explains |
 | Stop button / closed tab | Reply saved as "(stopped)" |
@@ -192,6 +197,9 @@ src/mcp-server/               Our MCP tools: tasks.ts, discord.ts
 src/lib/ai/                   Gemini client, agent loop, history, system prompt
 src/lib/mcp/                  MCP client, tool allowlist, risk policy, result cards
 src/lib/db/                   Drizzle schema, queries
+src/lib/google/               Google Tasks and Calendar REST calls
+src/lib/today/                Grouping for the Today panel (overdue, today, next 7 days)
+src/components/today/         Today panel on the home screen
 src/components/chat/          Chat UI, approval card, mode picker, result cards
 drizzle/                      SQL migrations
 docs/                         Phase 0 spike notes, MCP tool snapshot

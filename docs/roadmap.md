@@ -11,14 +11,14 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | # | Card | Status | Branch | New migration? | Ask-first files? |
 |---|---|---|---|---|---|
 | 1 | C8 Clear tool errors and cut-off replies | **Done** (PR #19) | `fix/tool-states` | No | No |
-| 2 | C6 Rename chats | In review (PR) | `feat/rename-chats` | No | No |
-| 3 | S2 Today/Upcoming home screen | Plan ready | `feat/today-screen` | No | No |
+| 2 | C6 Rename chats | **Done** (PR #21) | `feat/rename-chats` | No | No |
+| 3 | S2 Today/Upcoming home screen | In review (PR) | `feat/today-screen` | No | No |
 | 4 | S3 AI edits tasks and events | Plan ready; decisions needed | `feat/edit-tools` | No | Yes: `policy.ts` |
 | 5 | M1 Reply survives closing the tab | Plan ready; measure first | `feat/background-replies` | Yes | Maybe |
 | 6 | S1 Own task data | Planned | | Yes | No |
 | 7 | M2 Edit messages, with branches | Planned | | Yes | No |
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
-| – | Push reminders (daily digest) | **Shelved** | `push-reminders` | Yes | No |
+| – | Push reminders (daily digest) | **Shelved** | | Yes | No |
 
 Why this order: the smallest and safest first, the most visible value for students next, and the schema changes last.
 
@@ -44,13 +44,16 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Later: a failed delete still uses `window.alert`.
 - Plan: docs/plans/c6-rename-chats.md
 
-### S2 Today/Upcoming home screen
-- An empty chat shows overdue, today and upcoming items (tasks and this week's events) instead of the suggestion chips. The message box stays below it, and one or two chips remain.
-- Read Google directly in a server component inside `<Suspense>`, with no Gemini call and no S1. It works even when Gemini is down.
-- An expired Google token shows a "Reconnect Google" empty state.
-- The due and overdue counting already exists as `countDue` in `src/lib/push/digest.ts` on the `push-reminders` branch. Bring it over with `git checkout push-reminders -- src/lib/push/digest.ts src/lib/push/digest.test.ts`.
-- Not in scope: WBS, Gantt or task breakdowns.
-- Open: "upcoming" = 7 days? Events too? Undated tasks? Clicking an item? (See the plan.)
+### S2 Today/Upcoming home screen (batch 3)
+- Done: an empty chat shows two short lists, tasks first: overdue, today and the next 7 days, then the events of the same days. The message box stays below, with two chips ("List my tasks", "What's on my calendar this week?").
+- `TodayPanel.tsx` is a server component inside `<Suspense>` that reads Google directly: no Gemini call, so it works when Gemini is down. The grouping is in `src/lib/today/agenda.ts`, the Google calls in `src/lib/google/` (`tasks.ts` is shared with the MCP tools).
+- Decided (2026-12-23): "upcoming" = the next 7 days. Tasks and events, as two lists. Tasks without a due date are hidden. Clicking an item does nothing in version 1, so events have no link here. Time zone: Manila.
+- Decided: an event that has already ended today is left out; one still going on is shown.
+- Decided: the panel asks Google for up to 100 tasks, only those due by day 7. `tasks_list` still gives Gemini the first 50.
+- Decided: if only one of the two Google calls fails, the other list still shows. No token, or a 401 from Google, shows "Connect Google to see your tasks and events".
+- Decided: only the panel scrolls, and the chips sit right above the message box, so nothing there moves when the lists load. The cards themselves grow if a list is longer than the skeleton.
+- Later: two Google calls on every new chat. If that feels slow, cache them per user for 60 s.
+- Later: only the main task list and the main calendar are read.
 - Plan: docs/plans/s2-today-screen.md
 
 ### S3 AI edits tasks and events
@@ -91,7 +94,7 @@ Why this order: the smallest and safest first, the most visible value for studen
   7. Time zone: Manila, or per user? (Manila for now)
 
 ### Push reminders (shelved)
-- Branch `push-reminders`, commit `24fdf10`: `src/lib/push/digest.ts` and its tests (pure: tasks → counts → notification text). Nothing else was built. Local only, never pushed.
+- `src/lib/push/digest.ts` and its tests are on `main` (commit `24fdf10`; pure: tasks → counts → notification text). S2 uses its `todayIn`. Nothing else was built.
 - Full scope: docs/push-reminders-scope.md (service worker, subscribe button, `push_subscription` table, daily cron, `web-push`).
 - Resume after S2, together with the C3 answers.
 
