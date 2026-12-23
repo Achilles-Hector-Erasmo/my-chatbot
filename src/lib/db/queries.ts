@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { resolvePending } from "../ai/pending";
 import { db } from "./index";
 import { conversation, message, toolCall } from "./schema";
@@ -112,7 +112,8 @@ export async function expirePendingToolCalls(conversationId: string) {
     .where(and(eq(toolCall.conversationId, conversationId), eq(toolCall.status, "pending_approval")));
 }
 
-/** Renames a conversation or changes its approval mode. null = not found, or not this user's (FR-3). */
+/** Renames a conversation or changes its approval mode. null = not found, or not this user's (FR-3).
+ *  A rename keeps updatedAt (the schema would set it to now), so the chat doesn't jump to the top of the sidebar. */
 export async function updateConversation(
   userId: string,
   id: string,
@@ -120,7 +121,8 @@ export async function updateConversation(
 ) {
   const [row] = await db
     .update(conversation)
-    .set(changes) // undefined fields are left as they are
+    // undefined fields are left as they are
+    .set(changes.title === undefined ? changes : { ...changes, updatedAt: sql`${conversation.updatedAt}` })
     .where(and(eq(conversation.id, id), eq(conversation.userId, userId)))
     .returning({ id: conversation.id, title: conversation.title, approvalMode: conversation.approvalMode });
   return row ?? null;
