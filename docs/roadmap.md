@@ -11,7 +11,7 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | # | Card | Status | Branch | New migration? | Ask-first files? |
 |---|---|---|---|---|---|
 | 1 | C8 Clear tool errors and cut-off replies | **Done** (PR #19) | `fix/tool-states` | No | No |
-| 2 | C6 Rename chats | Next; plan ready | `feat/rename-chats` | No | No |
+| 2 | C6 Rename chats | In review (PR) | `feat/rename-chats` | No | No |
 | 3 | S2 Today/Upcoming home screen | Plan ready | `feat/today-screen` | No | No |
 | 4 | S3 AI edits tasks and events | Plan ready; decisions needed | `feat/edit-tools` | No | Yes: `policy.ts` |
 | 5 | M1 Reply survives closing the tab | Plan ready; measure first | `feat/background-replies` | Yes | Maybe |
@@ -34,12 +34,14 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Later: "not available right now. Try again in a minute." is also shown when Discord isn't set up, where waiting won't help.
 - Later: C8b shows tool cards and text in the order they happened (render from `message.parts`). C8c adds Gemini thought summaries (`includeThoughts`), collapsed and never saved as the reply.
 
-### C6 Rename chats
-- `PATCH /api/conversations/[id]` already accepts `title` (trimmed, 1–100 characters). Only the UI is missing.
-- A ⋮ button per row opens a menu (native popover) with Rename and Delete. Rename edits inline: Enter saves, Esc cancels. Delete asks in a `<dialog>`, not `window.confirm`.
-- Strip invisible characters (`\p{Cf}`, such as U+200B) before the empty check, on the server too.
-- Update the list at once, and undo the change if the request fails.
-- Open: should duplicate names be refused? The spec says yes; the recommendation is to allow them, as ChatGPT, Claude and Gemini do.
+### C6 Rename chats (batch 2)
+- Done: a ⋮ button per row opens a menu with Rename and Delete. Rename edits inline: Enter or leaving the box saves, Esc cancels. The new name shows at once and is undone, with a message under the row, if the request fails. Delete asks in `ConfirmDialog.tsx`.
+- The name rule is `cleanTitle` in `src/lib/title.ts`, shared by the rename box and `PATCH /api/conversations/[id]`: removes invisible characters, refuses a name with nothing visible, cuts at 100 characters.
+- Decided (2026-12-23): duplicate names are allowed, as in ChatGPT, Claude and Gemini.
+- Decided: the menu is a plain list of buttons like `ModePicker`, not the ARIA `role="menu"` pattern. It is a native popover, because the scrolling list would cut off an ordinary one. Browsers without CSS anchor positioning show it in the middle of the screen.
+- Decided: invisible characters that join emoji or spell flags are kept (👨‍👩‍👧 would become three people), so not all of `\p{Cf}` is removed.
+- Decided: renaming doesn't change `updatedAt`, so the chat keeps its place in the list.
+- Later: a failed delete still uses `window.alert`.
 - Plan: docs/plans/c6-rename-chats.md
 
 ### S2 Today/Upcoming home screen
