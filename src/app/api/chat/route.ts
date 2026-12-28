@@ -3,6 +3,7 @@
 // approvalMode (+ confirmAllowAll) is used only when this message starts a new chat; later changes go through PATCH.
 // retry: the Retry button resends a message whose reply failed; the message is then not saved twice.
 // The reply is in the database from the start (status "streaming"), so it always has a status, however it ends (M1).
+// The turn doesn't depend on the browser: closing the tab ends nothing. Stop, a deleted chat and the time limit do (keepAlive).
 import { z } from "zod";
 import { approvalMode } from "@/lib/db/schema";
 import {
@@ -10,17 +11,19 @@ import {
   finishTurn,
   getConversation,
   interruptTurn,
+  renewTurn,
   startTurn,
   touchConversation,
 } from "@/lib/db/queries";
 import { runAgentLoop } from "@/lib/ai/agent-loop";
 import { toGeminiContents } from "@/lib/ai/history";
+import { hitTimeLimit, keepAlive } from "@/lib/ai/keep-alive";
 import { buildSystemPrompt } from "@/lib/ai/system-prompt";
 import { getGoogleToken } from "@/lib/google";
 import { createMcpSession } from "@/lib/mcp/client";
 import { loadTools } from "@/lib/mcp/registry";
 import { getUser } from "@/lib/session";
-import { NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
+import { NDJSON_HEADERS, ndjsonStream, type Send } from "@/lib/stream/encode";
 
 export const maxDuration = 60;
 
@@ -36,6 +39,7 @@ const Body = z
   .refine((b) => b.approvalMode !== "allow_all" || b.confirmAllowAll, "allow_all needs confirmAllowAll: true.");
 
 export async function POST(request: Request) {
+  const startedAt = Date.now();
   const user = await getUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -55,7 +59,13 @@ export async function POST(request: Request) {
   const history = await startTurn({ conversationId: id, text, assistantId, retry });
   if (!history) return Response.json({ error: "A reply is still running. Wait or press Stop." }, { status: 409 });
 
-  const body = ndjsonStream(async (send) => {
+  const body = ndjsonStream(async (write) => {
+    let soFar = "";
+    const send: Send = (event) => {
+      if (event.type === "text-delta") soFar += event.delta;
+      write(event);
+    };
+    const turn = keepAlive({ beat: () => renewTurn(assistantId, soFar), startedAt });
     if (isNew) send({ type: "conversation", id, title });
     if (!googleToken) send({ type: "reconnect-google" }); // chat still works, just without tools
 
@@ -69,7 +79,7 @@ export async function POST(request: Request) {
         messageId: assistantId,
         getMode: async () => (await getConversation(user.id, id))?.approvalMode ?? "ask", // gone: ask
         send,
-        signal: request.signal, // fires when the browser aborts (Stop button / closed tab)
+        signal: turn.signal, // not request.signal: that one fires when the tab closes
         session,
         tools,
       });
@@ -81,11 +91,13 @@ export async function POST(request: Request) {
       await touchConversation(id);
 
       if (result.error) send({ type: "error", ...result.error });
-      send({ type: "done", messageId: assistantId, status });
+      const cutOff = result.status === "interrupted" && hitTimeLimit(turn.signal);
+      send({ type: "done", messageId: assistantId, status: cutOff ? "cut_off" : status });
     } catch (e) {
       await interruptTurn(assistantId).catch(() => {}); // the first error matters more; ndjsonStream reports it
       throw e;
     } finally {
+      turn.end();
       await session?.close(); // last: saving the turn must not wait for a slow connection
     }
   });

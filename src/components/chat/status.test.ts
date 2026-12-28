@@ -77,5 +77,6 @@ describe("outcomeText", () => {
     expect(outcomeText("complete")).toBe("Reply ready.");
     expect(outcomeText("awaiting_approval")).toBe("Waiting for your approval.");
     expect(outcomeText("interrupted")).toBe("Reply stopped.");
+    expect(outcomeText("cut_off")).toBe("Reply cut off.");
   });
 });

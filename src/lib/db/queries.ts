@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { resolvePending } from "../ai/pending";
+import type { Beat } from "../ai/keep-alive";
 import { db } from "./index";
 import { isEmptyReply, isRepeatOf } from "../stream/retry";
 import { conversation, message, toolCall } from "./schema";
@@ -125,6 +126,21 @@ export async function finishTurn({ id, conversationId, ...reply }: FinishedReply
     if (calls.length > 0) await tx.insert(toolCall).values(calls.map((c) => ({ ...c, messageId: id, conversationId })));
     return true;
   });
+}
+
+/**
+ * One heartbeat of a running reply: saves the text so far, and tells whether to stop.
+ * Only touches a reply that is still "streaming", so a late heartbeat can't overwrite the finished one.
+ */
+export async function renewTurn(id: string, content: string): Promise<Beat> {
+  const [row] = await db
+    .update(message)
+    .set({ content, heartbeatAt: sql`now()` })
+    .where(and(eq(message.id, id), eq(message.status, "streaming")))
+    .returning({ cancelRequestedAt: message.cancelRequestedAt });
+  if (row) return row.cancelRequestedAt ? "stop" : "ok";
+  const [found] = await db.select({ id: message.id }).from(message).where(eq(message.id, id));
+  return found ? "ok" : "gone";
 }
 
 /** The turn broke before finishTurn: end the reply now, or Retry would be refused until its heartbeat is too old. */

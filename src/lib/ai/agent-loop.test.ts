@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FunctionDeclaration } from "@google/genai";
+import { INTERRUPTED } from "@/components/chat/labels";
 import type { McpSession } from "../mcp/client";
 import type { ApprovalMode } from "../mcp/policy";
 import type { StreamEvent } from "../stream/types";
@@ -227,6 +228,18 @@ describe("runAgentLoop and the item on the card", () => {
     const { result } = await runLoop(["tasks_complete"], ask, stop.signal, callTool);
     expect(callTool).toHaveBeenCalledOnce();
     expect(result).toMatchObject({ status: "interrupted", parts: [], toolCalls: [{ status: "rejected", error: "Stopped." }] });
+  });
+
+  it("saves a tool cut off by the time limit as one to check, not as stopped", async () => {
+    modelReplies(modelCalls("tasks_complete", { taskId: "t1" }));
+    const limit = new AbortController();
+    const callTool = vi.fn(async () => {
+      limit.abort(new DOMException("limit", "TimeoutError"));
+      throw new Error("aborted");
+    });
+    const { result } = await runLoop(["tasks_complete"], async () => "allow_all", limit.signal, callTool);
+    expect(result).toMatchObject({ status: "interrupted", toolCalls: [{ status: "failed", error: INTERRUPTED }] });
+    expect(result.error).toBeUndefined();
   });
 
   // After an approval, /api/tool-calls/[id] runs the saved call, which carries the item.

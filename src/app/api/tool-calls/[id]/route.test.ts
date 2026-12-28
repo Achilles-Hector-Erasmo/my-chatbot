@@ -4,6 +4,7 @@ import { claimToolCall, getConversation, settleToolCall } from "@/lib/db/queries
 import { POST } from "./route";
 
 // What this route hands to the agent loop. The loop, the database, Google and MCP are fakes: nothing leaves this machine.
+vi.mock("next/server", () => ({ after: () => {} })); // the real one only works inside a Next.js request
 vi.mock("@/lib/session", () => ({ getUser: async () => ({ id: "u1", name: "Test" }) }));
 vi.mock("@/lib/google", () => ({ getGoogleToken: async () => "token" }));
 vi.mock("@/lib/mcp/client", () => ({ createMcpSession: () => ({ close: async () => {} }) }));

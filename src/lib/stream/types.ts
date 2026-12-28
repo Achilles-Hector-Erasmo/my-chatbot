@@ -19,7 +19,7 @@ export type StreamEvent =
   | { type: "model-fallback"; from: string; to: string } // from: gemini-3.8-flash to: gemini-3.6-flash
   | { type: "reconnect-google" }
   | { type: "error"; message: string; retryable: boolean }
-  | { type: "done"; messageId: string; status: "complete" | "interrupted" | "awaiting_approval" };
+  | { type: "done"; messageId: string; status: "complete" | "interrupted" | "awaiting_approval" | "cut_off" }; // cut_off: the time limit; saved as "interrupted"
 
 export type ToolDisplay =
   | {

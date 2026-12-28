@@ -174,6 +174,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
           case "done":
             settle({ id: event.messageId, status: event.status });
             setOutcome(outcomeText(event.status));
+            if (event.status === "cut_off") setFailure({ message: cutOffText(!!retryText, actionStarted), retryText });
             break;
         }
       }

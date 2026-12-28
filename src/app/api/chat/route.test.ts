@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAgentLoop } from "@/lib/ai/agent-loop";
-import { finishTurn, getConversation, interruptTurn, startTurn } from "@/lib/db/queries";
+import { finishTurn, getConversation, interruptTurn, renewTurn, startTurn } from "@/lib/db/queries";
 import { POST } from "./route";
 
 // What this route hands to the agent loop. The loop, the database, Google and MCP are fakes: nothing leaves this machine.
+const { after } = vi.hoisted(() => ({ after: vi.fn() }));
+vi.mock("next/server", () => ({ after })); // the real one only works inside a Next.js request
 vi.mock("@/lib/session", () => ({ getUser: async () => ({ id: "u1", name: "Test" }) }));
 vi.mock("@/lib/google", () => ({ getGoogleToken: async () => "token" }));
 const { close } = vi.hoisted(() => ({ close: vi.fn() }));
@@ -15,6 +17,7 @@ vi.mock("@/lib/db/queries", () => ({
   finishTurn: vi.fn(async () => true),
   getConversation: vi.fn(),
   interruptTurn: vi.fn(async () => {}),
+  renewTurn: vi.fn(async () => "ok"),
   startTurn: vi.fn(),
   touchConversation: vi.fn(),
 }));
@@ -22,9 +25,9 @@ vi.mock("@/lib/db/queries", () => ({
 const CHAT = "11111111-1111-4111-8111-111111111111";
 const chat = (approvalMode: string) => ({ id: CHAT, title: "Test", approvalMode }) as never;
 
-function post() {
+function post(signal?: AbortSignal) {
   const body = JSON.stringify({ conversationId: CHAT, text: "Hi" });
-  return POST(new Request("http://localhost/api/chat", { method: "POST", body }));
+  return POST(new Request("http://localhost/api/chat", { method: "POST", body, signal }));
 }
 /** Sends one message to an existing chat and reads the whole reply stream. */
 const send = async () => (await post()).text();
@@ -77,6 +80,57 @@ describe("POST /api/chat and the saved reply", () => {
     vi.mocked(runAgentLoop).mockRejectedValue(new Error("broken"));
     expect(await send()).toContain('"type":"error"');
     expect(interruptTurn).toHaveBeenCalledWith(vi.mocked(startTurn).mock.calls[0][0].assistantId);
+  });
+});
+
+describe("POST /api/chat without the browser", () => {
+  /** A loop that writes "Hel", then waits until its signal ends it, as Gemini does. */
+  const slowLoop = () =>
+    vi.mocked(runAgentLoop).mockImplementation(async ({ send, signal }) => {
+      send({ type: "text-delta", messageId: "m1", delta: "Hel" });
+      if (!signal.aborted) await new Promise((resolve) => signal.addEventListener("abort", resolve));
+      return { status: "interrupted", parts: [], text: "Hel", model: "fake", toolCalls: [] };
+    });
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("finishes and saves the reply after the tab closes", async () => {
+    let answer!: () => void;
+    vi.mocked(runAgentLoop).mockImplementation(async ({ signal }) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return { status: signal.aborted ? "interrupted" : "complete", parts: [], text: "Hello", model: "fake", toolCalls: [] };
+    });
+    const tab = new AbortController();
+    const res = await post(tab.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    tab.abort();
+    await res.body!.cancel();
+    answer();
+    await after.mock.calls[0][0]; // what keeps the function alive on Vercel
+    expect(finishTurn).toHaveBeenCalledWith(expect.objectContaining({ content: "Hello", status: "complete" }), []);
+  });
+
+  it("saves the text so far every second, and ends the reply on Stop", async () => {
+    slowLoop();
+    const text = send();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(renewTurn).toHaveBeenLastCalledWith(expect.any(String), "Hel");
+    expect(finishTurn).not.toHaveBeenCalled();
+    vi.mocked(renewTurn).mockResolvedValueOnce("stop");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await text).toContain('"status":"interrupted"');
+    expect(finishTurn).toHaveBeenCalledOnce();
+  });
+
+  it("ends at the time limit as cut off, with the text saved", async () => {
+    slowLoop();
+    const text = send();
+    await vi.advanceTimersByTimeAsync(55_000);
+    expect(await text).toContain('"status":"cut_off"');
+    expect(finishTurn).toHaveBeenCalledWith(expect.objectContaining({ content: "Hel", status: "interrupted" }), []);
+    vi.mocked(renewTurn).mockClear();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(renewTurn).not.toHaveBeenCalled(); // the heartbeat ended with the turn
   });
 });
 
