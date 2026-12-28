@@ -7,8 +7,8 @@ import { AllowAllWarning } from "./AllowAllWarning";
 
 const MODES: { value: ApprovalMode; label: string; hint: string }[] = [
   { value: "ask", label: "Ask", hint: "You approve every change." },
-  { value: "smart", label: "Smart", hint: "You approve only changes that affect other people." },
-  { value: "allow_all", label: "Allow all", hint: "Changes run without asking." },
+  { value: "smart", label: "Smart", hint: "You approve deletes, event edits, and changes that affect other people." },
+  { value: "allow_all", label: "Allow all", hint: "All changes run without asking, including deletes." },
 ];
 
 type Props = { mode: ApprovalMode; disabled?: boolean; onChange: (mode: ApprovalMode) => void };
