@@ -143,6 +143,17 @@ export async function renewTurn(id: string, content: string): Promise<Beat> {
   return found ? "ok" : "gone";
 }
 
+/** Stop was pressed. The running turn sees it at its next heartbeat. false = not this user's reply, or it already ended. */
+export async function requestStop(userId: string, id: string) {
+  const owned = db.select({ id: conversation.id }).from(conversation).where(eq(conversation.userId, userId));
+  const rows = await db
+    .update(message)
+    .set({ cancelRequestedAt: sql`now()` })
+    .where(and(eq(message.id, id), eq(message.status, "streaming"), inArray(message.conversationId, owned)))
+    .returning({ id: message.id });
+  return rows.length > 0;
+}
+
 /** The turn broke before finishTurn: end the reply now, or Retry would be refused until its heartbeat is too old. */
 export async function interruptTurn(id: string) {
   await db.update(message).set({ status: "interrupted" }).where(and(eq(message.id, id), eq(message.status, "streaming")));

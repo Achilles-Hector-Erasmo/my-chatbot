@@ -1,5 +1,5 @@
 "use client";
-// One conversation's client state: POST a request, apply its NDJSON events, Stop = abort the fetch.
+// One conversation's client state: POST a request, apply its NDJSON events. Stop asks the server (stop.ts) and the stream then ends by itself.
 // Two requests stream into a message: /api/chat (a new reply) and /api/tool-calls/[id] (a paused reply continues).
 // Phase 4: the approval-mode picker sits bottom-left inside the message box. A new chat sends its mode with the first message.
 // A failed reply shows an ErrorCard; its Retry resends the same text without adding a second user bubble.
@@ -17,6 +17,7 @@ import { notifyConversationsChanged } from "./ConversationLinks";
 import { MessageList, type ChatMessage } from "./MessageList";
 import { ModePicker } from "./ModePicker";
 import { cutOffText, endWithoutDone, isAction, outcomeText, statusText, STILL_WORKING_MS, type Phase } from "./status";
+import { stopControl } from "./stop";
 import type { ToolItem } from "./ToolCard";
 
 type Props = {
@@ -44,7 +45,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
   const [convoId, setConvoId] = useState(conversationId);
   const [mode, setMode] = useState(initialMode);
   const [savingMode, setSavingMode] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const stopRef = useRef<(() => void) | null>(null); // what the Stop button does right now
   const [active, setActive] = useState<{ id: string; phase: Phase } | null>(null); // the reply being streamed
   const [slow, setSlow] = useState(false); // no new phase for 10 s
   const [outcome, setOutcome] = useState(""); // screen readers: how the last reply ended
@@ -62,7 +63,19 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
    *  retryText: the message to resend if this fails (only /api/chat; an approval can't be decided twice). */
   async function stream(url: string, body: Record<string, unknown>, targetId: string, retryText?: string) {
     const controller = new AbortController();
-    abortRef.current = controller;
+    const stop = stopControl(() => {
+      if (settled) return; // the reply ended meanwhile
+      setNotice("Couldn't stop the reply. Please try again.");
+      to({ kind: "thinking" }); // the next text sets it back to "Writing…"
+    });
+    // TODO (M1, commit 6): an approved call still ends with its connection, so there Stop closes it.
+    const viaRequest = url === "/api/chat";
+    const stopped = () => stop.pressed || controller.signal.aborted;
+    stopRef.current = () => {
+      if (!viaRequest) return controller.abort();
+      enter(targetId, { kind: "stopping" });
+      stop.press();
+    };
     setNotice(null);
     setFailure(null);
     setModelNote(null);
@@ -74,6 +87,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     let actionStarted = false; // a tool that changes something began: a Retry could do it twice
     let writing = false; // text-delta arrives per chunk: only the first one changes the phase
     const to = (phase: Phase) => {
+      if (stop.pressed) return; // keep showing "Stopping…"
       writing = phase.kind === "writing";
       enter(targetId, phase);
     };
@@ -87,7 +101,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     // Finish the message, or remove it if nothing ever arrived. Tools still running were stopped (Stop) or cut off.
     const settle = (patch: Partial<ChatMessage>) => {
       settled = true;
-      const unfinished = endWithoutDone(started, controller.signal.aborted).toolError;
+      const unfinished = endWithoutDone(started, stopped()).toolError;
       setMessages((m) =>
         m.flatMap((msg) => {
           if (msg.id !== targetId) return [msg];
@@ -119,6 +133,9 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
 
       for await (const event of readEvents(res)) {
         switch (event.type) {
+          case "start":
+            stop.known(event.messageId);
+            break;
           case "conversation":
             setConvoId(event.id);
             // URL updates without a reload (skipped if the user already moved to another page)
@@ -181,18 +198,18 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     } catch (e) {
       // Before the stream began, show the request's own error. Mid-stream, the browser's message ("network error")
       // says little: finally shows the cut-off text instead.
-      if (!controller.signal.aborted && !started) setFailure({ message: e instanceof Error ? e.message : "Something went wrong.", retryText });
+      if (!stopped() && !started) setFailure({ message: e instanceof Error ? e.message : "Something went wrong.", retryText });
     } finally {
       if (!settled) {
         // No "done" and nobody pressed Stop: the server hit its time limit or the connection dropped.
-        const end = endWithoutDone(started, controller.signal.aborted);
+        const end = endWithoutDone(started, stopped());
         settle({ status: end.status });
         // Keep the server's own "error" message if one arrived; otherwise say it was cut off.
         if (end.status === "cut_off") setFailure((f) => f ?? { message: cutOffText(!!retryText, actionStarted), retryText });
       }
       enter(targetId, null);
       setStreaming(false);
-      abortRef.current = null;
+      stopRef.current = null;
       notifyConversationsChanged(); // newest conversation moves to the top of the sidebar
     }
   }
@@ -275,7 +292,8 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
       <Composer
         streaming={streaming}
         onSend={send}
-        onStop={() => abortRef.current?.abort()}
+        stopping={active?.phase.kind === "stopping"}
+        onStop={() => stopRef.current?.()}
         // A new chat has no id until the server answers, so a mode picked in between couldn't be saved.
         leading={<ModePicker mode={mode} disabled={savingMode || (streaming && !convoId)} onChange={changeMode} />}
       />

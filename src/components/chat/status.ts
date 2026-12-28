@@ -8,7 +8,8 @@ export type Phase =
   | { kind: "sending" } // request sent, server hasn't answered yet
   | { kind: "thinking" } // server answered, no text yet (the model is thinking or reading a tool result)
   | { kind: "running"; label: string } // a tool runs, e.g. "Tasks"
-  | { kind: "writing" }; // text is arriving
+  | { kind: "writing" } // text is arriving
+  | { kind: "stopping" }; // Stop was pressed; the server ends the reply within about a second
 
 export const STILL_WORKING_MS = 10_000; // no new phase for this long: say so
 
@@ -25,7 +26,9 @@ export function statusText(phase: Phase, slow: boolean): string {
         ? "Thinking…"
         : phase.kind === "running"
           ? `Running: ${phase.label}…`
-          : "Writing…";
+          : phase.kind === "stopping"
+            ? "Stopping…"
+            : "Writing…";
   return slow && phase.kind !== "writing" ? `${text} Still working, hang on.` : text;
 }
 

@@ -61,6 +61,11 @@ describe("POST /api/chat and the saved reply", () => {
     expect(finishTurn).toHaveBeenCalledWith(expect.objectContaining({ id: assistantId, content: "Hello", status: "complete" }), []);
   });
 
+  it("sends the reply's id first, so it can be stopped from the start", async () => {
+    const first = JSON.parse((await send()).split("\n")[0]);
+    expect(first).toEqual({ type: "start", messageId: vi.mocked(startTurn).mock.calls[0][0].assistantId });
+  });
+
   it("refuses a message while a reply is still running", async () => {
     vi.mocked(startTurn).mockResolvedValue(null);
     const res = await post();

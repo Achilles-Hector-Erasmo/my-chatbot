@@ -1,11 +1,11 @@
 "use client";
 // Message box like Claude/ChatGPT: the text on top; below it, `leading` (the approval picker) on the left and Send on the right.
-// Enter sends, Shift+Enter adds a line. While streaming, Send becomes Stop (aborts the fetch → the reply is saved as interrupted).
+// Enter sends, Shift+Enter adds a line. While streaming, Send becomes Stop (the server ends the reply and saves what it has).
 import { useState, type ReactNode } from "react";
 
-type Props = { streaming: boolean; onSend: (text: string) => void; onStop: () => void; leading?: ReactNode };
+type Props = { streaming: boolean; stopping: boolean; onSend: (text: string) => void; onStop: () => void; leading?: ReactNode };
 
-export function Composer({ streaming, onSend, onStop, leading }: Props) {
+export function Composer({ streaming, stopping, onSend, onStop, leading }: Props) {
   const [text, setText] = useState("");
 
   function submit() {
@@ -42,8 +42,13 @@ export function Composer({ streaming, onSend, onStop, leading }: Props) {
         <div className="flex items-center justify-between gap-2">
           <div>{leading}</div>
           {streaming ? (
-            <button type="button" onClick={onStop} className="min-h-11 rounded-lg border border-line px-4 font-medium hover:bg-hairline">
-              Stop
+            <button
+              type="button"
+              onClick={onStop}
+              disabled={stopping}
+              className="min-h-11 rounded-lg border border-line px-4 font-medium hover:bg-hairline disabled:opacity-40"
+            >
+              {stopping ? "Stopping…" : "Stop"}
             </button>
           ) : (
             <button

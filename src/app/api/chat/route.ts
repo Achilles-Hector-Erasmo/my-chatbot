@@ -66,6 +66,7 @@ export async function POST(request: Request) {
       write(event);
     };
     const turn = keepAlive({ beat: () => renewTurn(assistantId, soFar), startedAt });
+    send({ type: "start", messageId: assistantId });
     if (isNew) send({ type: "conversation", id, title });
     if (!googleToken) send({ type: "reconnect-google" }); // chat still works, just without tools
 

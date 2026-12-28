@@ -2,6 +2,7 @@
 // Shared by server (encode.ts) and client (parse.ts), so keep it free of server-only imports.
 
 export type StreamEvent =
+  | { type: "start"; messageId: string } // always first: Stop needs the id
   | { type: "conversation"; id: string; title: string }
   | { type: "text-delta"; messageId: string; delta: string }
   | { type: "tool-start"; toolCallId: string; tool: string; input: unknown }
