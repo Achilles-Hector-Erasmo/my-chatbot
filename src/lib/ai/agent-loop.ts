@@ -5,7 +5,9 @@ import type { McpSession } from "../mcp/client";
 import { summarizeCall, toDisplay } from "../mcp/display";
 import { classifyRisk, needsApproval, type ApprovalMode } from "../mcp/policy";
 import { serverOf } from "../mcp/registry";
+import { findTarget } from "../mcp/target";
 import { describeToolError, whyUnavailable } from "../mcp/tool-errors";
+import { toolOutput } from "../mcp/tool-output";
 import type { Send } from "../stream/encode";
 import { isRetryable } from "./fallback";
 import { openModelStream } from "./gemini";
@@ -59,15 +61,11 @@ export async function executeTool(ctx: ToolContext, record: ToolCallRecord): Pro
     const loaded = tools.some((t) => t.name === tool);
     if (!session || !server || !loaded) throw new Error(whyUnavailable({ connected: !!session, allowed: !!server }));
 
-    const result = await session.callTool(server, tool, input, signal);
-    const resultText = result.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
-    if (result.isError) throw new Error(resultText || "The tool reported an error."); // MCP: HTTP 200 + isError
-
-    const output = result.structuredContent ?? parseJson(resultText);
+    const output = toolOutput(await session.callTool(server, tool, input, signal));
     const json = JSON.stringify(output);
     response = { output: json.length > MAX_OUTPUT_CHARS ? `${json.slice(0, MAX_OUTPUT_CHARS)}… (cut off)` : output };
     record.status = "succeeded";
-    record.display = toDisplay(tool, output);
+    record.display = toDisplay(tool, output) ?? record.display ?? null; // no result card (a delete): keep naming the item
     send({ type: "tool-result", toolCallId: id!, ok: true, display: record.display });
   } catch (e) {
     const raw = (e instanceof Error ? e.message : String(e)).slice(0, 500); // for the server log and the 401 check
@@ -104,7 +102,9 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
     const known = tools.some((t) => t.name === tool); // unknown tools fail in executeTool, no card for them
     if (known && risk !== "read_only" && needsApproval(mode, risk, tool)) {
       record.status = "pending_approval";
-      send({ type: "approval-required", toolCallId: record.id!, tool, risk, summary: summarizeCall(tool, input), input });
+      const display = await findTarget(ctx.session, tool, input, signal); // the card names the item, not just its id
+      record.display = display; // saved with the call, so the card survives a reload
+      send({ type: "approval-required", toolCallId: record.id!, tool, risk, summary: summarizeCall(tool, input, display), input, display });
       response = pendingResponse(record.id!);
     } else {
       response = await executeTool(ctx, record);
@@ -173,13 +173,5 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
         ? { message: "The AI models are busy right now. Try again in a minute.", retryable: true }
         : { message: "The model request failed.", retryable: true },
     };
-  }
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return { text };
   }
 }

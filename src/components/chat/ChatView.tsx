@@ -148,7 +148,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
                   id: event.toolCallId,
                   tool: event.tool,
                   status: "pending_approval",
-                  display: null,
+                  display: event.display, // the item it changes; stays unless a result card replaces it
                   approval: { risk: event.risk, summary: event.summary, input: event.input },
                 },
               ],

@@ -47,7 +47,7 @@ type ToolCallRow = Awaited<ReturnType<typeof listToolCalls>>[number];
 /** A saved tool call → what the card shows. A call still waiting for approval gets its Approve / Reject card back. */
 function toToolItem({ id, tool, input, risk, status, display, error }: ToolCallRow): ToolItem {
   if (status === "pending_approval" && risk !== "read_only") {
-    const summary = summarizeCall(tool, input as Record<string, unknown>);
+    const summary = summarizeCall(tool, input as Record<string, unknown>, display);
     return { id, tool, status, display, approval: { risk, summary, input } };
   }
   return { id, tool, display, ...savedToolState(status, error) }; // "running" here shows as cut off (C8)

@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { cleanTitle } from "./title";
+import { cleanTitle, visibleText } from "./title";
+
+describe("visibleText", () => {
+  it("removes invisible and direction-changing characters, but cuts nothing", () => {
+    expect(visibleText(" Pay\u202E \u2066me\u2069\nnow\u200B ")).toBe("Pay me now");
+    expect(visibleText("a".repeat(500))).toHaveLength(500);
+  });
+
+  it("gives an empty text when nothing visible is left", () => {
+    for (const raw of ["", " ", "\u200B", "\u200D", "\u3164"]) expect(visibleText(raw)).toBe("");
+  });
+});
 
 describe("cleanTitle", () => {
   it("keeps a plain name", () => {

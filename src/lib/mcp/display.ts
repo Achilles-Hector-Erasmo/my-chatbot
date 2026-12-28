@@ -1,5 +1,7 @@
 import "server-only";
+import { formatWhen, targetWhen } from "@/components/chat/cards/format";
 import type { ToolDisplay } from "../stream/types";
+import { visibleText } from "../title";
 
 // Tool output (structuredContent) → ToolDisplay for the FR-10 cards. null = no card, just the status line. Phase 3.
 // summarizeCall: the one-line text on an approval card. Phase 4 (tasks: 4c, calendar event + Gmail draft: 4e, Discord: 4f).
@@ -68,8 +70,9 @@ export function toDisplay(tool: string, output: unknown): ToolDisplay | null {
   }
 }
 
-/** What will happen if the user approves. The input comes from Gemini, so it is only shown, never trusted. */
-export function summarizeCall(tool: string, input: Record<string, unknown>): string {
+/** What will happen if the user approves. The input comes from Gemini, so it is only shown, never trusted.
+ *  display: the item the call changes (target.ts), or nothing for other tools and for calls saved before S3. */
+export function summarizeCall(tool: string, input: Record<string, unknown>, display?: ToolDisplay | null): string {
   const text = (value: unknown) => (typeof value === "string" ? value.slice(0, 200) : "");
   const time = (value: unknown) => text(value).replace("T", " ").slice(0, 16); // "2026-12-02T14:00:00" → "2026-12-02 14:00"
   // Email addresses from ["a@x.com"] or [{ email: "a@x.com" }]; anything else is skipped.
@@ -78,13 +81,71 @@ export function summarizeCall(tool: string, input: Record<string, unknown>): str
   const people = (list: string[]) =>
     list.length <= 3 ? list.join(", ") : `${list.slice(0, 3).join(", ")} and ${list.length - 3} more`;
 
+  const target = display?.kind === "target" ? display : null;
+  const date = target ? targetWhen(target) : "";
+  const named = target && target.title !== null ? `"${target.title}"${date && ` (${date})`}` : null;
+  const event = !named ? "an event" : target?.series ? `every occurrence of ${named}` : `the event ${named}`;
+  const task = named ? `the task ${named}` : "a task";
+  const lost = target && !named ? `It couldn't be looked up, so check the id under "Exact details".` : "";
+  const withLost = (sentence: string) => (lost ? `${sentence}. ${lost}` : sentence);
+
+  // The model's text without invisible characters. "" when nothing can be shown; "…" when it was cut.
+  const shown = (value: unknown) => {
+    const letters = Array.from(typeof value === "string" ? visibleText(value) : ""); // never cuts an emoji's code point in half
+    return letters.length > 200 ? `${letters.slice(0, 200).join("").trimEnd()}…` : letters.join("");
+  };
+  // Each field of an edit in words. A field that can't be shown (these give "", or it isn't listed) counts as "other details".
+  const quoted = (name: string) => (value: unknown) => (shown(value) || value === "" ? `${name} "${shown(value)}"` : ""); // "" clears a field
+  const at = (name: string) => (value: unknown) => (shown(value) ? `${name} ${formatWhen(shown(value), true)}` : "");
+  const guests = (verb: string) => (value: unknown) =>
+    Array.isArray(value) && value.length
+      ? `${verb} ${people(value.map((v) => shown(typeof v === "string" ? v : v?.email) || "(unknown guest)"))}`
+      : "";
+  const edit = (item: string, fields: Record<string, (value: unknown) => string>, notChanges: string[]) => {
+    const changed = Object.keys(input).filter((key) => input[key] !== undefined && !notChanges.includes(key));
+    const words = Object.keys(fields).flatMap((key) => (changed.includes(key) ? fields[key](input[key]) || [] : []));
+    if (words.length < changed.length) words.push("other details");
+    return withLost(`Change ${item}${words.length ? `: ${words.join(", ")}` : ""}`);
+  };
+
   switch (tool) {
     case "tasks_create": {
       const due = text(input.due);
       return `Create the task "${text(input.title)}"${due ? `, due ${due}` : ""}`;
     }
     case "tasks_complete":
-      return "Mark a task as completed";
+      return withLost(`Mark ${named ?? "a task"} as completed`);
+    case "tasks_update":
+      return edit(task, { title: quoted("title"), due: at("due"), notes: quoted("notes") }, ["taskId"]);
+    case "tasks_delete":
+      return `Delete ${task}. ${lost && `${lost} `}This can't be undone.`;
+    case "update_event":
+      return edit(
+        event,
+        {
+          summary: quoted("title"),
+          startTime: at("starts"),
+          endTime: at("ends"),
+          allDay: (value) => (value === true ? "all day" : ""),
+          timeZone: quoted("time zone"),
+          location: quoted("location"),
+          description: quoted("description"),
+          addedAttendees: guests("adds"),
+          addedAttendeeEmails: guests("adds"),
+          removedAttendeeEmails: guests("removes"),
+        },
+        ["eventId", "calendarId", "notificationLevel"], // which event, and who gets an email about it
+      );
+    case "delete_event":
+      return withLost(`Delete ${event}`);
+    case "respond_to_event": {
+      const answer = shown(input.responseStatus);
+      const comment = shown(input.responseComment); // the organizer reads it, so mention it even when it can't be shown
+      const hidden = !comment && input.responseComment !== undefined && input.responseComment !== "";
+      const withComment = hidden ? ", with a comment" : comment && `, with the comment "${comment}"`;
+      const to = target?.series ? event : (named ?? event);
+      return withLost(`Reply${answer && ` "${answer}"`} to ${to}${withComment}`);
+    }
     case "create_event": {
       // Guests are what make an event high risk (they get an invitation email), so name them.
       const guests = [...emails(input.attendees), ...emails(input.attendeeEmails)];

@@ -8,6 +8,7 @@ import { EventList } from "./cards/EventList";
 import { TaskList } from "./cards/TaskList";
 import { DraftCreated } from "./cards/DraftCreated";
 import { DiscordPosted } from "./cards/DiscordPosted";
+import { TargetItem } from "./cards/TargetItem";
 import { ConfirmCard, type Decision } from "./ConfirmCard";
 import { toolLabel, toolLine } from "./labels";
 
@@ -38,7 +39,8 @@ export function ToolCard({ tool, status, display, error, approval, busy, onDecid
       {line.icon} {line.text}
     </p>
   );
-  if (!display) return <div className="mb-1">{header}</div>;
+  const nameless = display?.kind === "target" && display.title === null; // the lookup failed: nothing to name
+  if (!display || nameless) return <div className="mb-1">{header}</div>;
 
   return (
     <div className="mb-2 rounded-lg border bg-surface text-sm">
@@ -64,6 +66,8 @@ function Card({ display }: { display: ToolDisplay }) {
       return <DraftCreated {...display} />;
     case "discord-posted":
       return <DiscordPosted {...display} />;
+    case "target":
+      return <TargetItem {...display} />;
     default:
       return null; // a kind added later if needed, pref before its card exists
   }
