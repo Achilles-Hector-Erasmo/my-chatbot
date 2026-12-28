@@ -97,10 +97,13 @@ describe("our Tasks MCP server", () => {
     });
   });
 
-  it("tasks_update can empty the notes", async () => {
-    googleReplies(200, { id: "t1", title: "Finish README", status: "needsAction" });
-    await client.callTool({ name: "tasks_update", arguments: { taskId: "t1", notes: "" } });
-    expect(sent()[2]).toEqual({ notes: "" });
+  it.each([
+    ["renames a task", { title: "New name" }],
+    ["can empty the notes", { notes: "" }],
+  ])("tasks_update %s", async (_, fields) => {
+    googleReplies(200, { id: "t1", title: "New name", status: "needsAction" });
+    await client.callTool({ name: "tasks_update", arguments: { taskId: "t1", ...fields } });
+    expect(sent()[2]).toEqual(fields);
   });
 
   it.each([
@@ -155,6 +158,12 @@ describe("our Tasks MCP server", () => {
       const result = await client.callTool({ name, arguments: { taskId: "t1", ...fields } });
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result.content)).toContain(text);
+    });
+
+    it.each([".", ".."])("refuses the id %j before calling Google: it would point at the whole list", async (taskId) => {
+      const result = await client.callTool({ name, arguments: { taskId, ...fields } });
+      expect(result.isError).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 });

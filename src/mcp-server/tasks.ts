@@ -19,7 +19,13 @@ const NO_TASK = "No task with that id. Call tasks_list to get current ids.";
 /** Google's refusal of a call about one task, in words. */
 const refused = (status: number) => fail(status === 404 ? NO_TASK : `Google Tasks returned HTTP ${status}.`);
 
-const taskId = z.string().min(1).max(200).describe("The task's id, from tasks_list.");
+const taskId = z
+  .string()
+  .min(1)
+  .max(200)
+  // Encoding leaves dots alone, and in a URL "." and ".." mean this folder and the one above: the whole list, not a task.
+  .refine((id) => id !== "." && id !== "..", "Not a task id.")
+  .describe("The task's id, from tasks_list.");
 const toGoogleDate = (due?: string) => (due ? `${due}T00:00:00.000Z` : undefined);
 
 export function registerTasks(server: McpServer, googleToken: string) {
