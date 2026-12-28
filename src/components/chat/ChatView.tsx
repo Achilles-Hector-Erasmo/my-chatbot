@@ -31,7 +31,7 @@ type Props = {
 
 const STOP_FAILED = "Couldn't stop the reply. Please try again.";
 
-// The server skips approvals nobody decided on once a new message is sent (expirePendingToolCalls). Show the same.
+// The server skips approvals nobody decided on once a new message is sent (startTurn). Show the same.
 const skipPending = (msg: ChatMessage): ChatMessage => ({
   ...msg,
   tools: msg.tools?.map((t) =>
@@ -69,8 +69,11 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
         m.map((msg) => {
           if (msg.id !== polledId) return msg;
           if (!reply) return { ...msg, status: "cut_off" };
-          // Tool calls are saved when the turn ends or pauses. Until then, keep the cards this page already shows.
-          return reply.status === "streaming" && !reply.tools?.length ? { ...reply, tools: msg.tools } : reply;
+          if (reply.status !== "streaming") return reply;
+          // New tool calls are saved when the turn ends or pauses. Until then, keep the cards this page already shows.
+          const saved = reply.tools ?? [];
+          const unsaved = (msg.tools ?? []).filter((t) => !saved.some((s) => s.id === t.id));
+          return { ...reply, tools: [...saved, ...unsaved] };
         }),
       );
       if (!reply || reply.status === "streaming") return;
@@ -103,17 +106,12 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
   /** POSTs to url and applies the streamed events to one assistant message: targetId.
    *  retryText: the message to resend if this fails (only /api/chat; an approval can't be decided twice). */
   async function stream(url: string, body: Record<string, unknown>, targetId: string, retryText?: string) {
-    const controller = new AbortController();
     const stop = stopControl(() => {
       if (settled) return; // the reply ended meanwhile
       setNotice(STOP_FAILED);
       to({ kind: "thinking" }); // the next text sets it back to "Writing…"
     });
-    // TODO (M1, commit 6): an approved call still ends with its connection, so there Stop closes it.
-    const viaRequest = url === "/api/chat";
-    const stopped = () => stop.pressed || controller.signal.aborted;
     stopRef.current = () => {
-      if (!viaRequest) return controller.abort();
       enter(targetId, { kind: "stopping" });
       stop.press();
     };
@@ -143,7 +141,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     // Finish the message, or remove it if the server never began a reply. Tools still running were stopped (Stop) or cut off.
     const settle = (patch: Partial<ChatMessage>) => {
       settled = true;
-      const unfinished = endWithoutDone(started, stopped()).toolError;
+      const unfinished = endWithoutDone(started, stop.pressed).toolError;
       setMessages((m) =>
         m.flatMap((msg) => {
           if (msg.id !== targetId) return [msg];
@@ -158,7 +156,6 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
       const res = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        signal: controller.signal,
         body: JSON.stringify({ ...body, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
       });
       if (res.status === 401) {
@@ -242,14 +239,14 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     } catch (e) {
       // Before the stream began, show the request's own error. Mid-stream, the browser's message ("network error")
       // says little: finally shows the cut-off text instead.
-      if (!stopped() && !started) setFailure({ message: e instanceof Error ? e.message : "Something went wrong.", retryText });
+      if (!stop.pressed && !started) setFailure({ message: e instanceof Error ? e.message : "Something went wrong.", retryText });
     } finally {
       if (!settled && replyId) {
         // The connection dropped, but the reply runs on: poll it from here. If the server died, polling finds that out.
         update((t) => ({ ...t, id: replyId!, status: "streaming" }));
       } else if (!settled) {
         // No "done" and nobody pressed Stop: the server hit its time limit or the connection dropped.
-        const end = endWithoutDone(started, stopped());
+        const end = endWithoutDone(started, stop.pressed);
         settle({ status: end.status });
         // Keep the server's own "error" message if one arrived; otherwise say it was cut off.
         if (end.status === "cut_off") setFailure((f) => f ?? { message: cutOffText(!!retryText, actionStarted), retryText });

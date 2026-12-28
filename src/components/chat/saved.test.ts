@@ -30,8 +30,10 @@ describe("toChatMessage", () => {
     expect(tools).toMatchObject([{ id: "c1", status: "pending_approval", approval: { risk: "low", input: { title: "Buy milk" } } }]);
   });
 
-  it("shows a call left running as cut off", () => {
-    expect(toChatMessage(reply, [{ ...call, status: "running" }]).tools).toMatchObject([{ status: "failed", error: INTERRUPTED }]);
+  it("shows an approved call as running only while its reply is", () => {
+    const running = { ...call, status: "running" as const };
+    expect(toChatMessage(reply, [running]).tools).toMatchObject([{ status: "running" }]);
+    expect(toChatMessage({ ...reply, alive: false }, [running]).tools).toMatchObject([{ status: "failed", error: INTERRUPTED }]);
   });
 
   it("sends nothing the browser doesn't need", () => {

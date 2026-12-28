@@ -17,13 +17,13 @@ import {
 } from "@/lib/db/queries";
 import { runAgentLoop } from "@/lib/ai/agent-loop";
 import { toGeminiContents } from "@/lib/ai/history";
-import { hitTimeLimit, keepAlive } from "@/lib/ai/keep-alive";
+import { keepAlive, shownStatus } from "@/lib/ai/keep-alive";
 import { buildSystemPrompt } from "@/lib/ai/system-prompt";
 import { getGoogleToken } from "@/lib/google";
 import { createMcpSession } from "@/lib/mcp/client";
 import { loadTools } from "@/lib/mcp/registry";
 import { getUser } from "@/lib/session";
-import { NDJSON_HEADERS, ndjsonStream, type Send } from "@/lib/stream/encode";
+import { collectText, NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
 
 export const maxDuration = 60;
 
@@ -60,12 +60,8 @@ export async function POST(request: Request) {
   if (!history) return Response.json({ error: "A reply is still running. Wait or press Stop." }, { status: 409 });
 
   const body = ndjsonStream(async (write) => {
-    let soFar = "";
-    const send: Send = (event) => {
-      if (event.type === "text-delta") soFar += event.delta;
-      write(event);
-    };
-    const turn = keepAlive({ beat: () => renewTurn(assistantId, soFar), startedAt });
+    const { send, soFar } = collectText(write);
+    const turn = keepAlive({ beat: () => renewTurn(assistantId, soFar()), startedAt });
     send({ type: "start", messageId: assistantId });
     if (isNew) send({ type: "conversation", id, title });
     if (!googleToken) send({ type: "reconnect-google" }); // chat still works, just without tools
@@ -92,9 +88,7 @@ export async function POST(request: Request) {
       await touchConversation(id);
 
       if (result.error) send({ type: "error", ...result.error });
-      const stopped = turn.signal.aborted && !hitTimeLimit(turn.signal);
-      const cutOff = status === "interrupted" && !stopped; // the time limit, an error, or an empty answer
-      send({ type: "done", messageId: assistantId, status: cutOff ? "cut_off" : status });
+      send({ type: "done", messageId: assistantId, status: shownStatus(status, turn.signal) });
     } catch (e) {
       await interruptTurn(assistantId).catch(() => {}); // the first error matters more; ndjsonStream reports it
       throw e;

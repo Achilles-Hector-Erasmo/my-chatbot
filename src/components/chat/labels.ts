@@ -45,8 +45,8 @@ type SavedStatus = (typeof toolCallStatus.enumValues)[number];
 
 /** A saved call that isn't waiting for approval → the card's status and error line (page load). */
 export function savedToolState(status: SavedStatus, error?: string | null): { status: "succeeded" | "failed"; error?: string | null } {
-  // Still "running": the request ended before the result was saved, so it may or may not have run. For up to ~45 s
-  // after an approval (another tab, another device) it may also still be running; the words stay true either way.
+  // Still "running" although its reply isn't (saved.ts checks that): the server was cut off before it saved the result,
+  // so the call may or may not have run.
   // "approved" is in the schema enum, but nothing writes it today.
   if (status === "running" || status === "approved") return { status: "failed", error: INTERRUPTED };
   return { status: status === "succeeded" ? "succeeded" : "failed", error };

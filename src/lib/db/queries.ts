@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { resolvePending } from "../ai/pending";
 import type { Beat } from "../ai/keep-alive";
 import { db } from "./index";
@@ -150,6 +150,25 @@ export async function finishTurn({ id, conversationId, ...reply }: FinishedReply
     if (calls.length > 0) await tx.insert(toolCall).values(calls.map((c) => ({ ...c, messageId: id, conversationId })));
     return true;
   });
+}
+
+/** A decided approval continues its reply: "streaming" again, with an old Stop forgotten. Returns the text so far; null = deleted. */
+export async function resumeTurn(id: string) {
+  const [row] = await db
+    .update(message)
+    .set({ status: "streaming", heartbeatAt: sql`now()`, cancelRequestedAt: null })
+    .where(eq(message.id, id))
+    .returning({ content: message.content });
+  return row?.content ?? null;
+}
+
+/** Another card of the reply still waits: pause again. Not while a call approved in another tab runs: that one goes on. */
+export async function pauseTurn(id: string) {
+  const running = db.select({ id: toolCall.id }).from(toolCall).where(and(eq(toolCall.messageId, id), eq(toolCall.status, "running")));
+  await db
+    .update(message)
+    .set({ status: "awaiting_approval" })
+    .where(and(eq(message.id, id), eq(message.status, "streaming"), notExists(running)));
 }
 
 /**

@@ -17,15 +17,17 @@ export function savedStatus({ status, alive, stopRequested, heartbeatAt }: Messa
 }
 
 export function toChatMessage(row: MessageRow, calls: ToolCallRow[]): ChatMessage {
-  const tools = calls.filter((c) => c.messageId === row.id).map(toToolItem);
-  return { id: row.id, role: row.role, content: row.content, status: savedStatus(row), tools };
+  const status = savedStatus(row);
+  const tools = calls.filter((c) => c.messageId === row.id).map((c) => toToolItem(c, status === "streaming"));
+  return { id: row.id, role: row.role, content: row.content, status, tools };
 }
 
 /** A saved tool call → what the card shows. A call still waiting for approval gets its Approve / Reject card back. */
-function toToolItem({ id, tool, input, risk, status, display, error }: ToolCallRow): ToolItem {
+function toToolItem({ id, tool, input, risk, status, display, error }: ToolCallRow, live: boolean): ToolItem {
   if (status === "pending_approval" && risk !== "read_only") {
     const summary = summarizeCall(tool, input as Record<string, unknown>, display);
     return { id, tool, status, display, approval: { risk, summary, input } };
   }
-  return { id, tool, display, ...savedToolState(status, error) }; // "running" here shows as cut off (C8)
+  if (status === "running" && live) return { id, tool, status, display }; // an approved call, running right now
+  return { id, tool, display, ...savedToolState(status, error) }; // any other "running" shows as cut off (C8)
 }

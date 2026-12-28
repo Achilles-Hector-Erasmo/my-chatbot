@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hitTimeLimit, keepAlive, type Beat } from "./keep-alive";
+import { hitTimeLimit, keepAlive, shownStatus, type Beat } from "./keep-alive";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -58,5 +58,21 @@ describe("keepAlive", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(beat).not.toHaveBeenCalled();
     expect(turn.signal.aborted).toBe(false);
+  });
+});
+
+describe("shownStatus", () => {
+  const byStop = AbortSignal.abort();
+  const byLimit = AbortSignal.abort(new DOMException("limit", "TimeoutError"));
+  const running = new AbortController().signal;
+
+  it.each([
+    ["interrupted", byStop, "interrupted"],
+    ["interrupted", byLimit, "cut_off"],
+    ["interrupted", running, "cut_off"], // an error, or an empty answer
+    ["complete", byLimit, "complete"], // it finished just in time
+    ["awaiting_approval", running, "awaiting_approval"],
+  ])("%s, ended by %o: %s", (status, signal, shown) => {
+    expect(shownStatus(status, signal)).toBe(shown);
   });
 });

@@ -1,15 +1,21 @@
 // POST /api/tool-calls/[id]  { decision: "approve" | "reject", timeZone? } → NDJSON stream. Plan §5.3 step 6. Phase 4.
 // Approve runs the input STORED on the server, never one sent by the browser. Then the paused turn continues.
+// Like /api/chat, it doesn't depend on the browser: closing the tab ends nothing, Stop does (M1).
 import { z } from "zod";
 import { executeTool, runAgentLoop } from "@/lib/ai/agent-loop";
 import { toGeminiContents } from "@/lib/ai/history";
+import { keepAlive, shownStatus } from "@/lib/ai/keep-alive";
 import { hasPending } from "@/lib/ai/pending";
 import { buildSystemPrompt } from "@/lib/ai/system-prompt";
 import {
   claimToolCall,
   finishTurn,
   getConversation,
+  interruptTurn,
   listMessages,
+  pauseTurn,
+  renewTurn,
+  resumeTurn,
   settleToolCall,
   touchConversation,
 } from "@/lib/db/queries";
@@ -17,7 +23,7 @@ import { getGoogleToken } from "@/lib/google";
 import { createMcpSession } from "@/lib/mcp/client";
 import { loadTools } from "@/lib/mcp/registry";
 import { getUser } from "@/lib/session";
-import { NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
+import { collectText, NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
 
 export const maxDuration = 60;
 
@@ -27,6 +33,7 @@ const Body = z.object({
 });
 
 export async function POST(request: Request, ctx: RouteContext<"/api/tool-calls/[id]">) {
+  const startedAt = Date.now();
   const user = await getUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -41,14 +48,21 @@ export async function POST(request: Request, ctx: RouteContext<"/api/tool-calls/
   if (!call || !convo) return Response.json({ error: "Not found" }, { status: 404 });
 
   const googleToken = await getGoogleToken(user.id);
+  const messageId = call.messageId;
+  const textBefore = await resumeTurn(messageId);
+  if (textBefore === null) return Response.json({ error: "Not found" }, { status: 404 }); // deleted just now
 
-  const body = ndjsonStream(async (send) => {
+  const body = ndjsonStream(async (write) => {
+    const { send, soFar } = collectText(write, textBefore);
+    const live = keepAlive({ beat: () => renewTurn(messageId, soFar()), startedAt });
+    send({ type: "start", messageId });
     if (!googleToken) send({ type: "reconnect-google" });
     const session = googleToken ? createMcpSession(googleToken, user.name) : null;
-    const tools = session ? await loadTools(session) : [];
-    const toolCtx = { session, tools, send, signal: request.signal };
 
     try {
+      const tools = session ? await loadTools(session) : [];
+      const toolCtx = { session, tools, send, signal: live.signal };
+
       // 1. Run the stored call (or don't), and put its result where the placeholder was.
       let response: Record<string, unknown>;
       if (decision === "approve") {
@@ -62,6 +76,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/tool-calls/
 
       // 2. Another card of this turn still waits: the turn continues after that decision.
       if (hasPending(turn.parts ?? [])) {
+        await pauseTurn(turn.id);
         send({ type: "done", messageId: turn.id, status: "awaiting_approval" });
         return;
       }
@@ -83,8 +98,12 @@ export async function POST(request: Request, ctx: RouteContext<"/api/tool-calls/
       await touchConversation(convo.id);
 
       if (result.error) send({ type: "error", ...result.error });
-      send({ type: "done", messageId: turn.id, status: result.status });
+      send({ type: "done", messageId: turn.id, status: shownStatus(result.status, live.signal) });
+    } catch (e) {
+      await interruptTurn(messageId).catch(() => {}); // the first error matters more; ndjsonStream reports it
+      throw e;
     } finally {
+      live.end();
       await session?.close();
     }
   });

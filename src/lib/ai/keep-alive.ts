@@ -40,3 +40,9 @@ export function keepAlive({ beat, startedAt }: Args) {
 
 /** The turn was ended by its time limit, not by the user. */
 export const hitTimeLimit = (signal: AbortSignal) => signal.aborted && signal.reason?.name === "TimeoutError";
+
+/** What the browser is told: a turn that ended early, but not by Stop (time limit, error, empty answer), was cut off. */
+export function shownStatus<S extends string>(status: S, signal: AbortSignal) {
+  const stopped = signal.aborted && !hitTimeLimit(signal);
+  return status === "interrupted" && !stopped ? ("cut_off" as const) : status;
+}
