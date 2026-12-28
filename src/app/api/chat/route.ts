@@ -2,15 +2,15 @@
 // Phase 4: the turn may pause for an approval; /api/tool-calls/[id] continues it.
 // approvalMode (+ confirmAllowAll) is used only when this message starts a new chat; later changes go through PATCH.
 // retry: the Retry button resends a message whose reply failed; the message is then not saved twice.
+// The reply is in the database from the start (status "streaming"), so it always has a status, however it ends (M1).
 import { z } from "zod";
-import { db } from "@/lib/db";
-import { approvalMode, message } from "@/lib/db/schema";
+import { approvalMode } from "@/lib/db/schema";
 import {
   createConversation,
-  expirePendingToolCalls,
+  finishTurn,
   getConversation,
-  listMessages,
-  saveAssistantTurn,
+  interruptTurn,
+  startTurn,
   touchConversation,
 } from "@/lib/db/queries";
 import { runAgentLoop } from "@/lib/ai/agent-loop";
@@ -21,7 +21,6 @@ import { createMcpSession } from "@/lib/mcp/client";
 import { loadTools } from "@/lib/mcp/registry";
 import { getUser } from "@/lib/session";
 import { NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
-import { isRepeatOf } from "@/lib/stream/retry";
 
 export const maxDuration = 60;
 
@@ -51,13 +50,10 @@ export async function POST(request: Request) {
   convo ??= await createConversation(user.id, text.slice(0, 60), mode);
   const { id, title } = convo;
 
-  if (!isNew) await expirePendingToolCalls(id); // cards nobody decided on are skipped, not run later
-  // Retry: the failed reply saved nothing, so this message may already be the last row. Don't save it twice.
-  const last = retry && !isNew ? (await listMessages(id)).at(-1) : undefined;
-  if (!isRepeatOf(last, text)) await db.insert(message).values({ conversationId: id, role: "user", content: text });
-  const history = await listMessages(id);
+  const googleToken = await getGoogleToken(user.id); // before startTurn: if this fails, no reply is left "streaming"
   const assistantId = crypto.randomUUID();
-  const googleToken = await getGoogleToken(user.id);
+  const history = await startTurn({ conversationId: id, text, assistantId, retry });
+  if (!history) return Response.json({ error: "A reply is still running. Wait or press Stop." }, { status: 409 });
 
   const body = ndjsonStream(async (send) => {
     if (isNew) send({ type: "conversation", id, title });
@@ -78,14 +74,17 @@ export async function POST(request: Request) {
         tools,
       });
 
-      if (result.text || result.parts.length || result.toolCalls.length) {
-        const { text: content, parts, status, model, toolCalls } = result;
-        await saveAssistantTurn({ id: assistantId, conversationId: id, role: "assistant", content, parts, status, model }, toolCalls);
-      }
+      const { text: content, parts, model, toolCalls } = result;
+      const empty = !content && !parts.length && !toolCalls.length;
+      const status = empty ? "interrupted" : result.status; // an empty reply never counts as complete
+      await finishTurn({ id: assistantId, conversationId: id, content, parts, status, model }, toolCalls);
       await touchConversation(id);
 
       if (result.error) send({ type: "error", ...result.error });
-      send({ type: "done", messageId: assistantId, status: result.status });
+      send({ type: "done", messageId: assistantId, status });
+    } catch (e) {
+      await interruptTurn(assistantId).catch(() => {}); // the first error matters more; ndjsonStream reports it
+      throw e;
     } finally {
       await session?.close(); // last: saving the turn must not wait for a slow connection
     }

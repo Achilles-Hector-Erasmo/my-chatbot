@@ -13,7 +13,7 @@ vi.mock("@/lib/db/queries", () => ({
   claimToolCall: vi.fn(),
   getConversation: vi.fn(),
   listMessages: vi.fn(async () => [{ id: "m1", role: "assistant", content: "", parts: [], status: "awaiting_approval" }]),
-  saveAssistantTurn: vi.fn(),
+  finishTurn: vi.fn(async () => true),
   settleToolCall: vi.fn(),
   touchConversation: vi.fn(),
 }));

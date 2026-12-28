@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { resolvePending } from "../ai/pending";
 import { db } from "./index";
+import { isEmptyReply, isRepeatOf } from "../stream/retry";
 import { conversation, message, toolCall } from "./schema";
 
 type ApprovalModeValue = (typeof conversation.$inferInsert)["approvalMode"];
@@ -57,20 +58,78 @@ export function listToolCalls(conversationId: string) {
     .orderBy(asc(toolCall.createdAt));
 }
 
-type NewMessage = typeof message.$inferInsert & { id: string };
+// The server renews heartbeat_at while it writes a reply. Older than this: the server was cut off (time limit, crash).
+// Compared inside the database, so a wrong clock on one machine doesn't matter.
+const alive = sql<boolean>`coalesce(${message.heartbeatAt} > now() - interval '15 seconds', false)`;
+
+type StartTurn = { conversationId: string; text: string; assistantId: string; retry?: boolean };
+
+/**
+ * Begins a turn: saves the user's message and an empty reply with status "streaming", and returns the history for Gemini.
+ * null = a reply is still running in this conversation; then nothing changes, so waiting approvals stay too.
+ * The conversation row is locked first: of two messages sent at the same moment, the second one sees the first one's reply.
+ * Only call after getConversation() confirmed ownership.
+ */
+export async function startTurn({ conversationId, text, assistantId, retry }: StartTurn) {
+  return db.transaction(async (tx) => {
+    await tx.select({ id: conversation.id }).from(conversation).where(eq(conversation.id, conversationId)).for("no key update");
+    const { id, role, content, parts, status } = message;
+    const rows = await tx
+      .select({ id, role, content, parts, status, alive })
+      .from(message)
+      .where(eq(message.conversationId, conversationId))
+      .orderBy(asc(message.createdAt));
+    if (rows.some((r) => r.status === "streaming" && r.alive)) return null;
+
+    // Cards nobody decided on are skipped, not run later.
+    await tx
+      .update(toolCall)
+      .set({ status: "rejected", error: "Skipped: a new message was sent.", completedAt: new Date() })
+      .where(and(eq(toolCall.conversationId, conversationId), eq(toolCall.status, "pending_approval")));
+
+    // Retry: drop the failed reply if it holds nothing, so the question before it isn't saved twice.
+    const last = rows.at(-1);
+    if (retry && last && isEmptyReply(last)) {
+      const calls = await tx.select({ id: toolCall.id }).from(toolCall).where(eq(toolCall.messageId, last.id)).limit(1);
+      if (calls.length === 0) {
+        await tx.delete(message).where(eq(message.id, last.id));
+        rows.pop();
+      }
+    }
+
+    // clock_timestamp(): now() is the same for the whole transaction, and messages are sorted by this time.
+    const createdAt = sql`clock_timestamp()`;
+    const history = rows.map((r) => ({ id: r.id, role: r.role, content: r.content, parts: r.parts }));
+    if (!retry || !isRepeatOf(rows.at(-1), text)) {
+      const question = { id: crypto.randomUUID(), role: "user" as const, content: text, parts: null };
+      await tx.insert(message).values({ ...question, conversationId, createdAt });
+      history.push(question);
+    }
+    const heartbeatAt = sql`now()`;
+    await tx.insert(message).values({ id: assistantId, conversationId, role: "assistant", status: "streaming", heartbeatAt, createdAt });
+    return history;
+  });
+}
+
+type FinishedReply = Pick<typeof message.$inferSelect, "id" | "conversationId" | "content" | "parts" | "status" | "model">;
 type NewToolCall = Omit<typeof toolCall.$inferInsert, "messageId" | "conversationId">;
 
 /**
- * Saves the assistant message and its new tool calls together (both or neither).
- * The first save inserts the message; after an approval the same turn is saved again, which updates it (upsert).
+ * Saves how a turn ended, and its new tool calls, together (both or neither). The row exists since startTurn.
+ * false = the conversation was deleted meanwhile, so there is nothing to save.
  */
-export async function saveAssistantTurn(msg: NewMessage, calls: NewToolCall[]) {
-  await db.transaction(async (tx) => {
-    const { content, parts, status, model } = msg;
-    await tx.insert(message).values(msg).onConflictDoUpdate({ target: message.id, set: { content, parts, status, model } });
-    if (calls.length === 0) return;
-    await tx.insert(toolCall).values(calls.map((c) => ({ ...c, messageId: msg.id, conversationId: msg.conversationId })));
+export async function finishTurn({ id, conversationId, ...reply }: FinishedReply, calls: NewToolCall[]) {
+  return db.transaction(async (tx) => {
+    const saved = await tx.update(message).set(reply).where(eq(message.id, id)).returning({ id: message.id });
+    if (saved.length === 0) return false;
+    if (calls.length > 0) await tx.insert(toolCall).values(calls.map((c) => ({ ...c, messageId: id, conversationId })));
+    return true;
   });
+}
+
+/** The turn broke before finishTurn: end the reply now, or Retry would be refused until its heartbeat is too old. */
+export async function interruptTurn(id: string) {
+  await db.update(message).set({ status: "interrupted" }).where(and(eq(message.id, id), eq(message.status, "streaming")));
 }
 
 /**
@@ -102,14 +161,6 @@ export async function settleToolCall(call: typeof toolCall.$inferSelect, respons
     await tx.update(message).set({ parts }).where(eq(message.id, msg.id));
     return { ...msg, parts };
   });
-}
-
-/** A new user message cancels approvals still waiting: approving later, out of context, would be risky. */
-export async function expirePendingToolCalls(conversationId: string) {
-  await db
-    .update(toolCall)
-    .set({ status: "rejected", error: "Skipped: a new message was sent.", completedAt: new Date() })
-    .where(and(eq(toolCall.conversationId, conversationId), eq(toolCall.status, "pending_approval")));
 }
 
 /** Renames a conversation or changes its approval mode. null = not found, or not this user's (FR-3).

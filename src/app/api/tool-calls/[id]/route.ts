@@ -7,9 +7,9 @@ import { hasPending } from "@/lib/ai/pending";
 import { buildSystemPrompt } from "@/lib/ai/system-prompt";
 import {
   claimToolCall,
+  finishTurn,
   getConversation,
   listMessages,
-  saveAssistantTurn,
   settleToolCall,
   touchConversation,
 } from "@/lib/db/queries";
@@ -79,7 +79,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/tool-calls/
       });
 
       const { text: content, parts, status, model, toolCalls } = result;
-      await saveAssistantTurn({ id: turn.id, conversationId: convo.id, role: "assistant", content, parts, status, model }, toolCalls);
+      await finishTurn({ id: turn.id, conversationId: convo.id, content, parts, status, model }, toolCalls);
       await touchConversation(convo.id);
 
       if (result.error) send({ type: "error", ...result.error });
