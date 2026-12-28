@@ -41,7 +41,7 @@ export function ModePicker({ mode, disabled, onChange }: Props) {
   function choose(next: ApprovalMode) {
     setOpen(false);
     buttonRef.current?.focus(); // the dialog gives focus back to this button when it closes
-    if (next === mode) return;
+    if (disabled || next === mode) return; // disabled can start while the menu is open
     if (next === "allow_all") setWarningOpen(true);
     else onChange(next);
   }

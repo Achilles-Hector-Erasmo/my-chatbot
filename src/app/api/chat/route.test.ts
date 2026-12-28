@@ -1,0 +1,49 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { runAgentLoop } from "@/lib/ai/agent-loop";
+import { getConversation } from "@/lib/db/queries";
+import { POST } from "./route";
+
+// What this route hands to the agent loop. The loop, the database, Google and MCP are fakes: nothing leaves this machine.
+vi.mock("@/lib/session", () => ({ getUser: async () => ({ id: "u1", name: "Test" }) }));
+vi.mock("@/lib/google", () => ({ getGoogleToken: async () => "token" }));
+vi.mock("@/lib/mcp/client", () => ({ createMcpSession: () => ({ close: async () => {} }) }));
+vi.mock("@/lib/mcp/registry", () => ({ loadTools: async () => [] }));
+vi.mock("@/lib/ai/agent-loop", () => ({ runAgentLoop: vi.fn() }));
+vi.mock("@/lib/db", () => ({ db: { insert: () => ({ values: async () => {} }) } }));
+vi.mock("@/lib/db/queries", () => ({
+  createConversation: vi.fn(),
+  expirePendingToolCalls: vi.fn(),
+  getConversation: vi.fn(),
+  listMessages: vi.fn(async () => []),
+  saveAssistantTurn: vi.fn(),
+  touchConversation: vi.fn(),
+}));
+
+const CHAT = "11111111-1111-4111-8111-111111111111";
+const chat = (approvalMode: string) => ({ id: CHAT, title: "Test", approvalMode }) as never;
+
+/** Sends one message to an existing chat and reads the whole reply stream. */
+async function send() {
+  const body = JSON.stringify({ conversationId: CHAT, text: "Hi" });
+  const res = await POST(new Request("http://localhost/api/chat", { method: "POST", body }));
+  return res.text();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(getConversation).mockReset().mockResolvedValue(chat("allow_all"));
+  vi.mocked(runAgentLoop).mockResolvedValue({ status: "complete", parts: [], text: "Hello", model: "fake", toolCalls: [] });
+});
+
+describe("POST /api/chat and the approval mode", () => {
+  it("reads the mode again each time the loop asks, and says ask once the chat is gone", async () => {
+    await send();
+    const { getMode } = vi.mocked(runAgentLoop).mock.calls[0][0];
+    expect(await getMode()).toBe("allow_all");
+    vi.mocked(getConversation).mockResolvedValue(chat("smart"));
+    expect(await getMode()).toBe("smart");
+    vi.mocked(getConversation).mockResolvedValue(null as never);
+    expect(await getMode()).toBe("ask");
+    expect(getConversation).toHaveBeenLastCalledWith("u1", CHAT); // only the user's own chat
+  });
+});

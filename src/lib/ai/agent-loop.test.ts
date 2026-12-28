@@ -16,26 +16,36 @@ async function* chunks(parts: unknown[]) {
 const modelReplies = (...parts: unknown[]) =>
   vi.mocked(openModelStream).mockResolvedValueOnce({ model: "fake", chunks: chunks(parts) } as never);
 
-/** The model asks for one tool, then (if the turn goes on) answers "Done." */
-async function run(tool: string, args: Record<string, unknown>, mode: ApprovalMode) {
-  modelReplies({ functionCall: { id: "c1", name: tool, args } });
-  modelReplies({ text: "Done." });
+const modelCalls = (tool: string, args: Record<string, unknown> = {}) => ({ functionCall: { id: "c1", name: tool, args } });
+
+/** Runs the loop on the replies queued with modelReplies(). */
+async function runLoop(tools: string[], getMode: () => Promise<ApprovalMode>, signal = new AbortController().signal) {
   const callTool = vi.fn().mockResolvedValue({ content: [{ type: "text", text: "{}" }] });
   const events: StreamEvent[] = [];
   const result = await runAgentLoop({
     contents: [],
     systemInstruction: "",
     messageId: "m1",
-    mode,
+    getMode,
     session: { callTool } as unknown as McpSession,
-    tools: [{ name: tool } as FunctionDeclaration],
+    tools: tools.map((name) => ({ name }) as FunctionDeclaration),
     send: (event) => void events.push(event),
-    signal: new AbortController().signal,
+    signal,
   });
   return { result, callTool, asked: events.some((e) => e.type === "approval-required") };
 }
 
-beforeEach(() => void vi.mocked(openModelStream).mockReset());
+/** The model asks for one tool, then (if the turn goes on) answers "Done." */
+function run(tool: string, args: Record<string, unknown>, mode: ApprovalMode) {
+  modelReplies(modelCalls(tool, args));
+  modelReplies({ text: "Done." });
+  return runLoop([tool], async () => mode);
+}
+
+beforeEach(() => {
+  vi.mocked(openModelStream).mockReset();
+  vi.restoreAllMocks();
+});
 
 describe("runAgentLoop and approvals", () => {
   it.each([
@@ -55,5 +65,53 @@ describe("runAgentLoop and approvals", () => {
     expect(asked).toBe(false);
     expect(callTool).toHaveBeenCalledOnce();
     expect(result.status).toBe("complete");
+  });
+});
+
+describe("runAgentLoop and a mode changed mid-reply", () => {
+  it("applies the new mode from the next step", async () => {
+    modelReplies(modelCalls("tasks_create", { title: "First" }));
+    modelReplies(modelCalls("tasks_create", { title: "Second" }));
+    const getMode = vi.fn<() => Promise<ApprovalMode>>().mockResolvedValueOnce("allow_all").mockResolvedValueOnce("ask");
+    const { result, callTool } = await runLoop(["tasks_create"], getMode);
+    expect(callTool).toHaveBeenCalledOnce();
+    expect(callTool.mock.calls[0][2]).toEqual({ title: "First" });
+    expect(result.status).toBe("awaiting_approval");
+    expect(result.toolCalls).toMatchObject([{ status: "succeeded" }, { status: "pending_approval", input: { title: "Second" } }]);
+  });
+
+  it("runs nothing when the mode can't be read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    modelReplies(modelCalls("tasks_create", { title: "Test" }));
+    const { result, callTool } = await runLoop(["tasks_create"], () => Promise.reject(new Error("database down")));
+    expect(callTool).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: "interrupted", toolCalls: [], error: { retryable: true } });
+  });
+
+  it("runs nothing when Stop is pressed while the mode is read", async () => {
+    modelReplies(modelCalls("tasks_create", { title: "Test" }));
+    const stop = new AbortController();
+    const getMode = async (): Promise<ApprovalMode> => {
+      stop.abort();
+      return "allow_all";
+    };
+    const { result, callTool } = await runLoop(["tasks_create"], getMode, stop.signal);
+    expect(callTool).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: "interrupted", toolCalls: [] });
+    expect(result.error).toBeUndefined();
+  });
+
+  it("reads the mode once per step, and only for steps with calls", async () => {
+    modelReplies(modelCalls("tasks_create", { title: "A" }), modelCalls("tasks_create", { title: "B" }));
+    modelReplies({ text: "Done." });
+    const getMode = vi.fn(async (): Promise<ApprovalMode> => "allow_all");
+    const { callTool } = await runLoop(["tasks_create"], getMode);
+    expect(callTool).toHaveBeenCalledTimes(2);
+    expect(getMode).toHaveBeenCalledOnce(); // two calls, then a step without any
+
+    modelReplies({ text: "Just text." });
+    const unread = vi.fn(async (): Promise<ApprovalMode> => "allow_all");
+    await runLoop(["tasks_create"], unread);
+    expect(unread).not.toHaveBeenCalled();
   });
 });

@@ -32,7 +32,7 @@ type LoopArgs = ToolContext & {
   contents: Content[]; // the conversation before this turn
   systemInstruction: string;
   messageId: string;
-  mode: ApprovalMode;
+  getMode: () => Promise<ApprovalMode>; // read again for each step, so changing the mode affects a reply already running
   resume?: { parts: Part[]; text: string; model: string | null }; // continue a paused turn instead of starting one
 };
 
@@ -85,7 +85,7 @@ export async function executeTool(ctx: ToolContext, record: ToolCallRecord): Pro
 }
 
 export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
-  const { contents, systemInstruction, messageId, mode, resume, ...ctx } = args;
+  const { contents, systemInstruction, messageId, getMode, resume, ...ctx } = args;
   const { send, signal, tools } = ctx;
   const parts: Part[] = [...(resume?.parts ?? [])]; // the whole turn: model parts and tool results, in order
   const toolCalls: ToolCallRecord[] = [];
@@ -93,7 +93,7 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
   let text = resume?.text ?? "";
   let model = resume?.model ?? null;
 
-  async function handleCall(call: FunctionCall): Promise<Part> {
+  async function handleCall(call: FunctionCall, mode: ApprovalMode): Promise<Part> {
     const tool = call.name ?? "";
     const input = call.args ?? {};
     const risk = classifyRisk(tool, input);
@@ -146,7 +146,9 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
         return { status: "complete", parts, text, model, toolCalls };
       }
 
-      const results = await Promise.all(calls.map(handleCall));
+      const mode = await getMode(); // one value for the whole step. If this fails, none of its tools run
+      signal.throwIfAborted(); // Stop pressed during that read
+      const results = await Promise.all(calls.map((call) => handleCall(call, mode)));
       signal.throwIfAborted();
       parts.push(...step, ...results); // a call and its result are saved together: Gemini needs both
       step = [];

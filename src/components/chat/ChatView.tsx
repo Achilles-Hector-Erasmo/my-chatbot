@@ -275,7 +275,8 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
         streaming={streaming}
         onSend={send}
         onStop={() => abortRef.current?.abort()}
-        leading={<ModePicker mode={mode} disabled={savingMode} onChange={changeMode} />}
+        // A new chat has no id until the server answers, so a mode picked in between couldn't be saved.
+        leading={<ModePicker mode={mode} disabled={savingMode || (streaming && !convoId)} onChange={changeMode} />}
       />
     </div>
   );

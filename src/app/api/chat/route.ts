@@ -70,7 +70,7 @@ export async function POST(request: Request) {
       contents: toGeminiContents(history),
       systemInstruction: buildSystemPrompt({ userName: user.name, timeZone, hasTools: tools.length > 0 }),
       messageId: assistantId,
-      mode: convo.approvalMode,
+      getMode: async () => (await getConversation(user.id, id))?.approvalMode ?? "ask", // gone: ask
       send,
       signal: request.signal, // fires when the browser aborts (Stop button / closed tab)
       session,
