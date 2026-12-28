@@ -17,6 +17,13 @@ describe("savedToolState", () => {
 describe("toolLabel", () => {
   it("uses the friendly name, or the raw one for unknown tools", () => {
     expect(toolLabel("tasks_list")).toBe("Tasks");
+    expect(["update_event", "delete_event", "respond_to_event", "tasks_update", "tasks_delete"].map(toolLabel)).toEqual([
+      "Update event",
+      "Delete event",
+      "Reply to invitation",
+      "Update task",
+      "Delete task",
+    ]);
     expect(toolLabel("new_tool")).toBe("new_tool");
   });
 });
@@ -52,7 +59,9 @@ describe("whoIsAffected", () => {
     expect(whoIsAffected("create_event", "high")).toBe("Your guests get an email invitation.");
     expect(whoIsAffected("create_event", "low")).toBe("Only your calendar.");
     expect(whoIsAffected("discord_post", "high")).toBe("Everyone in the Discord channel will see it.");
-    expect(whoIsAffected("tasks_create", "low")).toBe("Only your Google Tasks.");
+    for (const tool of ["tasks_create", "tasks_update", "tasks_delete"]) expect(whoIsAffected(tool, "low")).toBe("Only your Google Tasks.");
+    for (const tool of ["update_event", "delete_event"]) expect(whoIsAffected(tool, "high")).toBe("Any guests may get an email.");
+    expect(whoIsAffected("respond_to_event", "high")).toBe("The organizer sees your reply and may get an email.");
     expect(whoIsAffected("other_tool", "high")).toBe("This may affect other people.");
   });
 });

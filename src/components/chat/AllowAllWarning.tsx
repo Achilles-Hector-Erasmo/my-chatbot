@@ -27,10 +27,11 @@ export function AllowAllWarning({ open, onConfirm, onCancel }: Props) {
       <div id="allow-all-text" className="mt-2 flex flex-col gap-2">
         <p>The assistant will make changes without asking you first, including changes that affect other people:</p>
         <ul className="list-disc pl-5">
-          <li>creating and completing tasks</li>
-          <li>creating calendar events, also with guests (they get an invitation email)</li>
+          <li>creating, changing, completing and deleting tasks</li>
+          <li>creating, changing and deleting calendar events, and answering invitations (guests may get an email)</li>
           <li>creating Gmail drafts, and posting to Discord</li>
         </ul>
+        <p>Deletes run without asking too, and can&apos;t be undone from here.</p>
         <p>This applies to this chat only. You can switch back at any time.</p>
       </div>
       <div className="mt-4 flex justify-end gap-2">

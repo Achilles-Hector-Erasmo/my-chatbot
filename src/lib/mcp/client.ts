@@ -13,6 +13,7 @@ const SERVER_URLS = {
 export type ServerName = keyof typeof SERVER_URLS;
 
 const TIMEOUT = { timeout: 15_000 };
+const CLOSE_WAIT_MS = 1_000;
 
 async function connect(server: ServerName, googleToken: string, userName: string) {
   const headers: Record<string, string> = { Authorization: `Bearer ${googleToken}` };
@@ -52,8 +53,13 @@ export function createMcpSession(googleToken: string, userName: string) {
       const request = { method: "tools/call" as const, params: { name, arguments: args } };
       return client.request(request, CallToolResultSchema, { ...TIMEOUT, signal });
     },
+    /** Waits 1 s at most: a connection still being made is closed in the background once it is ready. */
     async close() {
-      await Promise.allSettled([...clients.values()].map(async (client) => (await client).close()));
+      const closing = Promise.allSettled([...clients.values()].map(async (client) => (await client).close()));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const waited = new Promise<void>((resolve) => (timer = setTimeout(resolve, CLOSE_WAIT_MS)));
+      await Promise.race([closing, waited]);
+      clearTimeout(timer);
     },
   };
 }

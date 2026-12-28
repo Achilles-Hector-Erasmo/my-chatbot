@@ -74,7 +74,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/tool-calls/
         contents: toGeminiContents(before),
         systemInstruction: buildSystemPrompt({ userName: user.name, timeZone, hasTools: tools.length > 0 }),
         messageId: turn.id,
-        mode: convo.approvalMode,
+        getMode: async () => (await getConversation(user.id, convo.id))?.approvalMode ?? "ask", // gone: ask
         resume: { parts: turn.parts ?? [], text: turn.content, model: turn.model },
       });
 

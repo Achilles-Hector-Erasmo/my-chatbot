@@ -14,6 +14,7 @@ export type StreamEvent =
       risk: "low" | "high";
       summary: string;
       input: unknown;
+      display: ToolDisplay | null; // the item it changes, if the tool changes one
     }
   | { type: "model-fallback"; from: string; to: string } // from: gemini-3.8-flash to: gemini-3.6-flash
   | { type: "reconnect-google" }
@@ -29,4 +30,6 @@ export type ToolDisplay =
   | { kind: "email"; from: string; subject: string; body: string }
   | { kind: "draft-created"; to: string[]; subject: string; link?: string } // a created event uses "events"
   | { kind: "tasks"; items: { id: string; title: string; due?: string; status: string }[] }
-  | { kind: "discord-posted"; channel: string; messageId: string; timestamp: string };
+  | { kind: "discord-posted"; channel: string; messageId: string; timestamp: string }
+  // The existing item a call changes. title null = it couldn't be looked up. series = a whole recurring event.
+  | { kind: "target"; item: "event" | "task"; title: string | null; when?: string; series?: boolean };

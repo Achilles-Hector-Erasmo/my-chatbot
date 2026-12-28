@@ -4,7 +4,7 @@ import "server-only";
 // and the home screen (src/components/today/TodayPanel.tsx).
 export const TASKS_URL = "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks"; // @default = the user's main list
 
-export type GoogleTask = { id: string; title?: string; notes?: string; due?: string; status: string };
+export type GoogleTask = { id: string; title?: string; notes?: string; due?: string; status: string; deleted?: boolean };
 
 // Only the fields we use. Google stores due dates as "2026-11-27T00:00:00.000Z", but only the date counts.
 export const toTask = (t: GoogleTask) => ({

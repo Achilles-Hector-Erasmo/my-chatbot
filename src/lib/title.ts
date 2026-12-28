@@ -9,9 +9,12 @@ const INVISIBLE = /(?![\u200C\u200D\u{E0020}-\u{E007F}])\p{Cf}/gu;
 // A name made only of these shows nothing, joiners included.
 const BLANK = /^[\s\p{Cf}\p{Default_Ignorable_Code_Point}]*$/u;
 
+/** Text without invisible characters, on one line. "" when nothing visible is left. */
+export const visibleText = (raw: string) => (BLANK.test(raw) ? "" : raw.replace(INVISIBLE, "").replace(/\s+/g, " ").trim());
+
 /** The name as it is saved, or null when nothing visible is left. */
 export function cleanTitle(raw: string): string | null {
-  if (BLANK.test(raw)) return null;
-  const title = raw.replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
+  const title = visibleText(raw);
+  if (!title) return null;
   return Array.from(title).slice(0, TITLE_MAX).join("").trimEnd(); // Array.from: never cuts an emoji's code point in half
 }

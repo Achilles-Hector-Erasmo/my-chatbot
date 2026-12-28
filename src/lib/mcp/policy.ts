@@ -15,7 +15,10 @@ const READ_ONLY = new Set([
 ]);
 
 // Changes only the user's own data, and nobody else is notified.
-const LOW = new Set(["tasks_create", "tasks_complete", "create_draft"]);
+const LOW = new Set(["tasks_create", "tasks_complete", "tasks_update", "tasks_delete", "create_draft"]);
+
+// Can't be undone from here, so Smart asks for these too, whatever their risk.
+const DELETES = new Set(["delete_event", "tasks_delete"]);
 
 export function classifyRisk(tool: string, args: Record<string, unknown>): ToolRisk {
     if (READ_ONLY.has(tool)) return "read_only";
@@ -25,13 +28,15 @@ export function classifyRisk(tool: string, args: Record<string, unknown>): ToolR
         const hasGuests = nonEmpty(args.attendees) || nonEmpty(args.attendeeEmails);
         return hasGuests ? "high" : "low";
     }
-    return "high"; // discord_post, and any other tool action to be added later: safest default
+    // discord_post, and update_event / delete_event / respond_to_event (always high, decided in S3).
+    // Also any tool added later: safest default.
+    return "high";
 }
 
-export function needsApproval(mode: ApprovalMode, risk: ToolRisk): boolean {
+export function needsApproval(mode: ApprovalMode, risk: ToolRisk, tool: string): boolean {
     if (risk === "read_only") return false;
     if (mode === "ask") return true;
-    if (mode === "smart") return risk === "high";
+    if (mode === "smart") return risk === "high" || DELETES.has(tool);
     return false; // allow_all: the user accepted the warning card
 }
 
