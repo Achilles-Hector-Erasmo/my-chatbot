@@ -13,7 +13,7 @@ The task tools have the same gap: they take only a `taskId`. So the call's input
 1. Event edits (`update_event`, `delete_event`, `respond_to_event`) are always high risk, even when the lookup below shows no guests.
 2. Deletes (`delete_event`, `tasks_delete`) always ask in Ask and Smart. In Allow all they run without asking, like every other change (decided 2026-12-28, replacing "deletes still ask in Allow all").
 3. `tasks_update` and `tasks_delete` are low risk. `tasks_delete` still asks in Smart, by decision 2.
-4. An approval card names the item: its title and date, not just its id. This covers `update_event`, `delete_event`, `respond_to_event`, `tasks_update`, `tasks_delete` and `tasks_complete`.
+4. An approval card names the item: its title and date (with the year), not just its id. This covers `update_event`, `delete_event`, `respond_to_event`, `tasks_update`, `tasks_delete` and `tasks_complete`.
 5. The item is saved in `tool_call.display` while the call is pending, so the card survives a reload.
 6. If the lookup fails, the card still asks, and says the item couldn't be looked up.
 7. Out of scope: moving a task between lists (only `@default` is used today), and removing a due date (`tasks_update` can only change it).
@@ -31,13 +31,13 @@ The task tools have the same gap: they take only a `taskId`. So the call's input
 
 | Call | Card text |
 |---|---|
-| `update_event`, new start | Change the event "Test S3" (Tue, Dec 29, 2:00 PM): starts Tue, Dec 29, 4:00 PM |
-| `delete_event` | Delete the event "Test S3" (Tue, Dec 29, 2:00 PM) |
-| `delete_event`, whole series | Delete every occurrence of "Math class" (first on Mon, Sep 7, 9:00 AM) |
-| `respond_to_event` | Reply "accepted" to "Team sync" (Wed, Dec 30, 10:00 AM) |
-| `tasks_update`, new title | Change the task "Test S3" (due Wed, Dec 30): title "Test S3b" |
-| `tasks_delete` | Delete the task "Test S3" (due Wed, Dec 30). This can't be undone. |
-| `tasks_complete` | Mark "Test S3" (due Wed, Dec 30) as completed |
+| `update_event`, new start | Change the event "Test S3" (Tue, Dec 29, 2026, 2:00 PM): starts Tue, Dec 29, 2026, 4:00 PM |
+| `delete_event` | Delete the event "Test S3" (Tue, Dec 29, 2026, 2:00 PM) |
+| `delete_event`, whole series | Delete every occurrence of "Math class" (first on Mon, Sep 7, 2026, 9:00 AM) |
+| `respond_to_event` | Reply "accepted" to "Team sync" (Wed, Dec 30, 2026, 10:00 AM) |
+| `tasks_update`, new title | Change the task "Test S3" (due Wed, Dec 30, 2026): title "Test S3b" |
+| `tasks_delete` | Delete the task "Test S3" (due Wed, Dec 30, 2026). This can't be undone. |
+| `tasks_complete` | Mark "Test S3" (due Wed, Dec 30, 2026) as completed |
 | Lookup failed | Delete an event. It couldn't be looked up, so check the id under "Exact details". |
 
 - **Why `series`:** for a whole series, Google returns the date of its first instance, which would mislead without saying so. It is true when the event has `recurrence`.
@@ -56,6 +56,7 @@ The task tools have the same gap: they take only a `taskId`. So the call's input
    - `agent-loop.ts`: look up before sending `approval-required`; keep the item when a tool has no result card.
    - `display.ts`: `summarizeCall` takes the item. `/c/[id]/page.tsx` passes the saved one.
    - `ChatView.tsx` and `ToolCard.tsx`: keep and show the item.
+   Found by testing and fixed as two separate commits: a mode change now applies to a reply that is already running, and the reply is saved before the MCP connections close.
 4. **Allowlist and words:**
    - `registry.ts` gets `update_event`, `delete_event`, `respond_to_event`, `tasks_update` and `tasks_delete`.
    - `display.ts`: `summarizeCall` for the new tools; a changed event or task reuses the events or tasks card.
@@ -72,6 +73,8 @@ Not touched: `claimToolCall`, `settleToolCall`, the schema, `auth.ts`.
 ## Check by hand (test data only)
 - "Move my 'Test S3' event to 4 PM" → a high-risk card with the title and the old and new time → Approve → the event moves in Google Calendar.
 - Reload while that card waits → the same text, and Approve still works.
+- Cancel a card without reloading → the line still names the item.
+- Switch the mode during a reply, in a new chat and in an existing one → the next step of that reply uses the new mode.
 - "Delete the task 'Test S3'" in Ask mode → a card with its title and due date → Cancel → the task is still there, and the cancelled line still names it.
 - In Smart mode, editing your own task runs without a card. Deleting a task and editing an event ask.
 - In Allow all, edits and deletes run without a card.

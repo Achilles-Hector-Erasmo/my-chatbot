@@ -6,7 +6,8 @@ A chat app where Google Gemini reads and manages your **Google Calendar, Gmail a
 - A new chat opens with what's overdue, due today and coming up in the next 7 days (tasks and events).
 - Streaming chat with Gemini, saved conversation history (PostgreSQL + Drizzle ORM).
 - Tool results show as cards (events, emails, tasks, drafts, Discord posts).
-- Approval modes: **Ask** (approve every change), **Smart** (approve only changes that affect other people), **Allow all** (with a warning).
+- Approval modes: **Ask** (approve every change), **Smart** (approve deletes, event edits, and changes that affect other people), **Allow all** (with a warning).
+- Approval cards name the event or task they change, with its date.
 
 ## How it fits together
 
@@ -31,11 +32,13 @@ The home screen's Today panel (`src/components/today/TodayPanel.tsx`) reads Goog
 | `list_events`, `get_event`, `search_events`, `list_calendars`, `suggest_time` | Google Calendar MCP | read-only |
 | `search_threads`, `get_thread`, `get_message` | Gmail MCP | read-only |
 | `tasks_list` | ours | read-only |
-| `tasks_create`, `tasks_complete`, `create_draft` | ours / Gmail MCP | low |
+| `tasks_create`, `tasks_complete`, `tasks_update`, `create_draft` | ours / Gmail MCP | low |
+| `tasks_delete` | ours | low, but Smart asks too (it can't be undone) |
 | `create_event` | Google Calendar MCP | low; **high with guests** (they get an invitation) |
+| `update_event`, `delete_event`, `respond_to_event` | Google Calendar MCP | high (guests or the organizer may get an email) |
 | `discord_post` | ours | high |
 
-Only these tools are shown to Gemini (allowlist in `src/lib/mcp/registry.ts`). Delete, send and label tools are never exposed. Gmail is **drafts only**: the user sends them from Gmail.
+Only these tools are shown to Gemini (allowlist in `src/lib/mcp/registry.ts`). Tools that send, label or delete email are never exposed. Our server also has `tasks_get`, which only the app uses, to name a task on an approval card. Gmail is **drafts only**: the user sends them from Gmail.
 
 ## Tech stack
 
@@ -209,7 +212,8 @@ docs/                         Phase 0 spike notes, MCP tool snapshot
 
 - Gmail and Calendar MCP are Google **Developer Preview** services: tool names may change, and only users in the enrolled Workspace domain can use them. Use test data only.
 - On the Gemini free tier, rate limits can pause the chat for a minute (or until the daily reset).
-- Gmail is drafts only; nothing can be sent or deleted from the chat.
+- Gmail is drafts only: no email can be sent or deleted from the chat.
+- A deleted task can't be restored from the chat. Tasks can't be moved between lists, and a due date can be changed but not removed.
 
 ## Troubleshooting
 

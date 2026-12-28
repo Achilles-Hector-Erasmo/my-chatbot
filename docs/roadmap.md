@@ -1,5 +1,5 @@
 # Roadmap and status
-Last updated: 2026-12-23. Update this file in the same PR as the change it describes.
+Last updated: 2026-12-28. Update this file in the same PR as the change it describes.
 Detailed plans for the next batches (files, commits, checks, decisions): `docs/plans/`. Read the card's plan before starting it.
 
 ## Where things stand
@@ -12,8 +12,8 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 |---|---|---|---|---|---|
 | 1 | C8 Clear tool errors and cut-off replies | **Done** (PR #19) | `fix/tool-states` | No | No |
 | 2 | C6 Rename chats | **Done** (PR #21) | `feat/rename-chats` | No | No |
-| 3 | S2 Today/Upcoming home screen | In review (PR) | `feat/today-screen` | No | No |
-| 4 | S3 AI edits tasks and events | Plan ready; decisions needed | `feat/edit-tools` | No | Yes: `policy.ts` |
+| 3 | S2 Today/Upcoming home screen | **Done** (PR #22) | `feat/today-screen` | No | No |
+| 4 | S3 AI edits tasks and events | In review (PR) | `feat/edit-tools` | No | Yes: `policy.ts` |
 | 5 | M1 Reply survives closing the tab | Plan ready; measure first | `feat/background-replies` | Yes | Maybe |
 | 6 | S1 Own task data | Planned | | Yes | No |
 | 7 | M2 Edit messages, with branches | Planned | | Yes | No |
@@ -56,14 +56,19 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Later: only the main task list and the main calendar are read.
 - Plan: docs/plans/s2-today-screen.md
 
-### S3 AI edits tasks and events
-- Calendar: `update_event`, `delete_event` and `respond_to_event` already exist on Google's Calendar MCP (`docs/mcp-tools-snapshot.json`); add them to the allowlist in `registry.ts`.
-- Tasks: add `tasks_update` and `tasks_delete` to `src/mcp-server/tasks.ts`.
-- Risk (`policy.ts`, ask first): updating or deleting an event with guests is high risk, because guests get emails (`sendUpdates`). Deletes can't be undone.
-- Open: should deletes need approval even in Allow all?
-- Found while planning: Google's event tools take only an `eventId`, so `classifyRisk` can't see existing guests, and the card can't show the event's title. Open: rate all event edits high (simple), or look the event up with `get_event` first (exact, more work)?
-- Also update `system-prompt.ts` ("You can't change … or delete anything else") and the Allow all warning's list.
-- Add approval-card text (`summarizeCall`) and result cards for each new tool.
+### S3 AI edits tasks and events (batch 4)
+- Done: the assistant can change, delete and answer events (`update_event`, `delete_event`, `respond_to_event` on Google's Calendar MCP), and change and delete tasks (`tasks_update`, `tasks_delete` in `src/mcp-server/tasks.ts`).
+- An approval card names the item, for example `Delete the task "Test S3" (due Wed, Dec 30, 2026)`. `src/lib/mcp/target.ts` looks it up before asking (5 s at most) and saves it in `tool_call.display`, so the card survives a reload. No migration.
+- Decided (2026-12-23): event edits are always high risk, because the tools take only an event id and guests may get an email.
+- Decided (2026-12-28): deletes ask in Ask and Smart, and run without asking in Allow all. `tasks_update` and `tasks_delete` are low risk.
+- Decided: if the lookup fails, the card still asks and says the item couldn't be looked up. A call that needs no approval isn't looked up.
+- Decided: `tasks_get` exists only for this lookup. It isn't on the allowlist, so Gemini never sees it.
+- Decided: dates on approval cards always show the year, so a wrong year can be seen.
+- Fixed along the way: changing the mode now affects a reply that is already running, from its next step. The reply is saved before the MCP connections close, so one that hangs can't delay the save.
+- Not possible yet: moving a task between lists, removing a task's due date.
+- Later: after Stop, a card can stay on screen when several calls were being prepared. Approving it only says "Not found".
+- Later: the cards for creating tasks, events, drafts and Discord posts still show the model's text uncleaned, and cut at 200 characters without "…".
+- Later: the card doesn't say when guests will not be told (`notificationLevel: "NONE"`). It is under "Exact details".
 - Plan: docs/plans/s3-edit-tools.md
 
 ### M1 Reply survives closing the tab
