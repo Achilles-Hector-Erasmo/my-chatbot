@@ -32,10 +32,36 @@ export async function createConversation(userId: string, title: string, approval
   return row;
 }
 
+// The server renews heartbeat_at while it writes a reply. Older than this: the server was cut off (time limit, crash).
+// Compared inside the database, so a wrong clock on one machine doesn't matter.
+const alive = sql<boolean>`coalesce(${message.heartbeatAt} > now() - interval '15 seconds', false)`;
+
+const messageFields = {
+  id: message.id,
+  role: message.role,
+  content: message.content,
+  parts: message.parts,
+  status: message.status,
+  heartbeatAt: message.heartbeatAt,
+  alive,
+  stopRequested: sql<boolean>`${message.cancelRequestedAt} is not null`,
+};
+
+const toolCallFields = {
+  id: toolCall.id,
+  messageId: toolCall.messageId,
+  tool: toolCall.tool,
+  input: toolCall.input,
+  risk: toolCall.risk,
+  status: toolCall.status,
+  display: toolCall.display,
+  error: toolCall.error,
+};
+
 /** Only call after getConversation() confirmed ownership. */
 export function listMessages(conversationId: string) {
   return db
-    .select({ id: message.id, role: message.role, content: message.content, parts: message.parts, status: message.status })
+    .select(messageFields)
     .from(message)
     .where(eq(message.conversationId, conversationId))
     .orderBy(asc(message.createdAt));
@@ -44,24 +70,23 @@ export function listMessages(conversationId: string) {
 /** Tool calls of a conversation, for the cards on reload. Only call after getConversation() confirmed ownership. */
 export function listToolCalls(conversationId: string) {
   return db
-    .select({
-      id: toolCall.id,
-      messageId: toolCall.messageId,
-      tool: toolCall.tool,
-      input: toolCall.input,
-      risk: toolCall.risk,
-      status: toolCall.status,
-      display: toolCall.display,
-      error: toolCall.error,
-    })
+    .select(toolCallFields)
     .from(toolCall)
     .where(eq(toolCall.conversationId, conversationId))
     .orderBy(asc(toolCall.createdAt));
 }
 
-// The server renews heartbeat_at while it writes a reply. Older than this: the server was cut off (time limit, crash).
-// Compared inside the database, so a wrong clock on one machine doesn't matter.
-const alive = sql<boolean>`coalesce(${message.heartbeatAt} > now() - interval '15 seconds', false)`;
+/** One message with its tool calls, for polling a running reply. null = not found, or not this user's (FR-3). */
+export async function getMessage(userId: string, id: string) {
+  const [row] = await db
+    .select(messageFields)
+    .from(message)
+    .innerJoin(conversation, eq(conversation.id, message.conversationId))
+    .where(and(eq(message.id, id), eq(conversation.userId, userId)));
+  if (!row) return null;
+  const calls = await db.select(toolCallFields).from(toolCall).where(eq(toolCall.messageId, id)).orderBy(asc(toolCall.createdAt));
+  return { row, calls };
+}
 
 type StartTurn = { conversationId: string; text: string; assistantId: string; retry?: boolean };
 
@@ -74,9 +99,8 @@ type StartTurn = { conversationId: string; text: string; assistantId: string; re
 export async function startTurn({ conversationId, text, assistantId, retry }: StartTurn) {
   return db.transaction(async (tx) => {
     await tx.select({ id: conversation.id }).from(conversation).where(eq(conversation.id, conversationId)).for("no key update");
-    const { id, role, content, parts, status } = message;
     const rows = await tx
-      .select({ id, role, content, parts, status, alive })
+      .select(messageFields)
       .from(message)
       .where(eq(message.conversationId, conversationId))
       .orderBy(asc(message.createdAt));

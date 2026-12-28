@@ -92,7 +92,8 @@ export async function POST(request: Request) {
       await touchConversation(id);
 
       if (result.error) send({ type: "error", ...result.error });
-      const cutOff = result.status === "interrupted" && hitTimeLimit(turn.signal);
+      const stopped = turn.signal.aborted && !hitTimeLimit(turn.signal);
+      const cutOff = status === "interrupted" && !stopped; // the time limit, an error, or an empty answer
       send({ type: "done", messageId: assistantId, status: cutOff ? "cut_off" : status });
     } catch (e) {
       await interruptTurn(assistantId).catch(() => {}); // the first error matters more; ndjsonStream reports it

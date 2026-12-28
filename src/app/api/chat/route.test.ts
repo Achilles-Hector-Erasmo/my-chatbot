@@ -76,7 +76,7 @@ describe("POST /api/chat and the saved reply", () => {
 
   it("saves an empty reply as interrupted, never as complete", async () => {
     vi.mocked(runAgentLoop).mockResolvedValue({ status: "complete", parts: [], text: "", model: "fake", toolCalls: [] });
-    expect(await send()).toContain('"status":"interrupted"');
+    expect(await send()).toContain('"status":"cut_off"'); // nobody pressed Stop
     expect(finishTurn).toHaveBeenCalledWith(expect.objectContaining({ status: "interrupted" }), []);
   });
 

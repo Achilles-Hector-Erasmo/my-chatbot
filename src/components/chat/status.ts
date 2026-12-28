@@ -11,6 +11,8 @@ export type Phase =
   | { kind: "writing" } // text is arriving
   | { kind: "stopping" }; // Stop was pressed; the server ends the reply within about a second
 
+export const RUNNING_ELSEWHERE = "Still working…"; // the reply runs on the server and this page polls it (M1)
+
 export const STILL_WORKING_MS = 10_000; // no new phase for this long: say so
 
 // The stream ended without "done" and nobody pressed Stop: the server hit its time limit or lost the connection. C8.

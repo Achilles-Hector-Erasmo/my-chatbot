@@ -1,0 +1,31 @@
+// A saved message and its tool calls → what the chat shows. Used on page load and while a running reply is polled (M1).
+// Pure, so it can be tested without a browser or a database.
+import type { listMessages, listToolCalls } from "@/lib/db/queries";
+import { summarizeCall } from "@/lib/mcp/display";
+import { savedToolState } from "./labels";
+import type { ChatMessage } from "./MessageList";
+import type { ToolItem } from "./ToolCard";
+
+export type MessageRow = Awaited<ReturnType<typeof listMessages>>[number];
+export type ToolCallRow = Awaited<ReturnType<typeof listToolCalls>>[number];
+
+/** "interrupted" is saved for every early end. It is "(stopped)" only if the user pressed Stop, otherwise "(cut off)". */
+export function savedStatus({ status, alive, stopRequested, heartbeatAt }: MessageRow): ChatMessage["status"] {
+  if (status === "streaming") return alive ? "streaming" : "cut_off"; // no heartbeat any more: the server was cut off
+  if (status === "interrupted" && heartbeatAt && !stopRequested) return "cut_off"; // no heartbeat ever: saved before M1
+  return status;
+}
+
+export function toChatMessage(row: MessageRow, calls: ToolCallRow[]): ChatMessage {
+  const tools = calls.filter((c) => c.messageId === row.id).map(toToolItem);
+  return { id: row.id, role: row.role, content: row.content, status: savedStatus(row), tools };
+}
+
+/** A saved tool call → what the card shows. A call still waiting for approval gets its Approve / Reject card back. */
+function toToolItem({ id, tool, input, risk, status, display, error }: ToolCallRow): ToolItem {
+  if (status === "pending_approval" && risk !== "read_only") {
+    const summary = summarizeCall(tool, input as Record<string, unknown>, display);
+    return { id, tool, status, display, approval: { risk, summary, input } };
+  }
+  return { id, tool, display, ...savedToolState(status, error) }; // "running" here shows as cut off (C8)
+}

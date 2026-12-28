@@ -90,6 +90,7 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Decided: the client polls a small endpoint for the one running reply, not `router.refresh()`: `ChatView` ignores new props, and after a new chat's `replaceState` the router still thinks it is on "/". A dropped connection also switches to polling.
 - Decided: Stop keeps the connection open and shows "Stopping…". The stream sends the message id first, so a brand-new chat can be stopped too.
 - If the chat is deleted while a reply runs, the reply stops.
+- Later (asked for 2026-12-28): a reply that shows "(cut off)" needs a Retry button after a reload too. Today Retry only appears if the page was open when the reply ended. Keep the warning that some actions may already have run.
 - The limit: the 60 s `maxDuration` still applies.
 - Plan: docs/plans/m1-background-replies.md. Where it differs from this card, the card is right.
 
