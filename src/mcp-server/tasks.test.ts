@@ -8,9 +8,9 @@ import { createServer } from "./index";
 let client: Client;
 const fetchMock = vi.fn();
 
-/** Makes the fake fetch answer once with this status and JSON body. */
+/** Makes the fake fetch answer once with this status and JSON body (204 = no body, as Google answers a DELETE). */
 const googleReplies = (status: number, body: unknown = {}) =>
-  fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
+  fetchMock.mockResolvedValueOnce(new Response(status === 204 ? null : JSON.stringify(body), { status }));
 
 /** What the tool sent: [url, method, parsed body]. */
 const sent = () => {
@@ -33,10 +33,17 @@ afterEach(async () => {
 });
 
 describe("our Tasks MCP server", () => {
-  it("lists all three tools, and only tasks_list is read-only", async () => {
+  it("lists all its tools, and only tasks_list and tasks_get are read-only", async () => {
     const { tools } = await client.listTools();
     const readOnly = Object.fromEntries(tools.map((t) => [t.name, t.annotations?.readOnlyHint]));
-    expect(readOnly).toEqual({ tasks_list: true, tasks_create: false, tasks_complete: false });
+    expect(readOnly).toEqual({
+      tasks_list: true,
+      tasks_get: true,
+      tasks_create: false,
+      tasks_complete: false,
+      tasks_update: false,
+      tasks_delete: false,
+    });
   });
 
   it("tasks_create POSTs the task and turns the date into Google's format", async () => {
@@ -75,13 +82,79 @@ describe("our Tasks MCP server", () => {
     ]);
   });
 
+  it("tasks_update PATCHes only the given fields", async () => {
+    googleReplies(200, { id: "t1", title: "Finish README", due: "2026-12-30T00:00:00.000Z", status: "needsAction" });
+
+    const result = await client.callTool({ name: "tasks_update", arguments: { taskId: "t1", due: "2026-12-30" } });
+
+    expect(sent()).toEqual([
+      "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/t1",
+      "PATCH",
+      { due: "2026-12-30T00:00:00.000Z" }, // no title and no notes: Google keeps the old ones
+    ]);
+    expect(result.structuredContent).toEqual({
+      task: { id: "t1", title: "Finish README", due: "2026-12-30", status: "needsAction" },
+    });
+  });
+
+  it("tasks_update can empty the notes", async () => {
+    googleReplies(200, { id: "t1", title: "Finish README", status: "needsAction" });
+    await client.callTool({ name: "tasks_update", arguments: { taskId: "t1", notes: "" } });
+    expect(sent()[2]).toEqual({ notes: "" });
+  });
+
   it.each([
-    [404, "No task with that id"],
-    [401, "HTTP 401"], // agent-loop.ts looks for "HTTP 401" to show the reconnect banner
-  ])("tasks_complete: Google %i → error %j", async (status, text) => {
-    googleReplies(status);
-    const result = await client.callTool({ name: "tasks_complete", arguments: { taskId: "t1" } });
+    ["nothing to change", {}],
+    ["a bad date", { due: "next friday" }],
+    ["an empty title", { title: "" }],
+  ])("tasks_update refuses %s before calling Google", async (_, fields) => {
+    const result = await client.callTool({ name: "tasks_update", arguments: { taskId: "t1", ...fields } });
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.content)).toContain(text);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("tasks_delete DELETEs one task, with the id encoded", async () => {
+    googleReplies(204);
+
+    const result = await client.callTool({ name: "tasks_delete", arguments: { taskId: "a/../b" } });
+
+    expect(sent()).toEqual(["https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/a%2F..%2Fb", "DELETE", undefined]);
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual({ deleted: "a/../b" });
+  });
+
+  it("tasks_get reads one task", async () => {
+    googleReplies(200, { id: "t1", title: "Finish README", due: "2026-11-27T00:00:00.000Z", status: "needsAction" });
+
+    const result = await client.callTool({ name: "tasks_get", arguments: { taskId: "t1" } });
+
+    expect(sent()).toEqual(["https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/t1", "GET", undefined]);
+    expect(result.structuredContent).toEqual({
+      task: { id: "t1", title: "Finish README", due: "2026-11-27", status: "needsAction" },
+    });
+  });
+
+  it("tasks_get treats a task marked as deleted as missing", async () => {
+    googleReplies(200, { id: "t1", title: "Old", status: "needsAction", deleted: true });
+    const result = await client.callTool({ name: "tasks_get", arguments: { taskId: "t1" } });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("No task with that id");
+  });
+
+  describe.each([
+    ["tasks_complete", {}],
+    ["tasks_update", { title: "New" }],
+    ["tasks_delete", {}],
+    ["tasks_get", {}],
+  ])("%s", (name, fields) => {
+    it.each([
+      [404, "No task with that id"],
+      [401, "HTTP 401"], // agent-loop.ts looks for "HTTP 401" to show the reconnect banner
+    ])("Google %i → error %j", async (status, text) => {
+      googleReplies(status);
+      const result = await client.callTool({ name, arguments: { taskId: "t1", ...fields } });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain(text);
+    });
   });
 });

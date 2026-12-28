@@ -3,8 +3,8 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { fetchTasks, listTasks, TASKS_URL, toTask, type GoogleTask } from "@/lib/google/tasks";
 
-// Google Tasks tools via the REST API (plain fetch). Plan §9b. tasks_list: Phase 3. tasks_create, tasks_complete: Phase 4.
-// The two write tools are NOT in the registry allowlist yet, so Gemini can't see them until approvals exist (Phase 4c).
+// Google Tasks tools via the REST API (plain fetch). Plan §9b; tasks_update, tasks_delete and tasks_get: S3.
+// Gemini sees only the tools on the registry's allowlist. tasks_get stays off it: the app uses it to name a task on an approval card.
 // The URL, the fetch helper and the list reader live in src/lib/google/tasks.ts.
 
 const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
@@ -12,6 +12,15 @@ const ok = (result: Record<string, unknown>) => ({
   content: [{ type: "text" as const, text: JSON.stringify(result) }],
   structuredContent: result,
 });
+
+// The id comes from Gemini, so encode it: "a/../b" must stay one path segment, not change the URL.
+const taskUrl = (taskId: string) => `${TASKS_URL}/${encodeURIComponent(taskId)}`;
+const NO_TASK = "No task with that id. Call tasks_list to get current ids.";
+/** Google's refusal of a call about one task, in words. */
+const refused = (status: number) => fail(status === 404 ? NO_TASK : `Google Tasks returned HTTP ${status}.`);
+
+const taskId = z.string().min(1).max(200).describe("The task's id, from tasks_list.");
+const toGoogleDate = (due?: string) => (due ? `${due}T00:00:00.000Z` : undefined);
 
 export function registerTasks(server: McpServer, googleToken: string) {
   server.registerTool(
@@ -42,7 +51,7 @@ export function registerTasks(server: McpServer, googleToken: string) {
     async ({ title, notes, due }) => {
       const res = await fetchTasks(googleToken, TASKS_URL, {
         method: "POST",
-        body: JSON.stringify({ title, notes, due: due ? `${due}T00:00:00.000Z` : undefined }),
+        body: JSON.stringify({ title, notes, due: toGoogleDate(due) }),
       });
       if (!res.ok) return fail(`Google Tasks returned HTTP ${res.status}.`);
       return ok({ task: toTask((await res.json()) as GoogleTask) });
@@ -54,18 +63,74 @@ export function registerTasks(server: McpServer, googleToken: string) {
     {
       title: "Complete task",
       description: "Marks one task as completed. Get the task's id from tasks_list first.",
-      inputSchema: { taskId: z.string().min(1).max(200).describe("The task's id, from tasks_list.") },
+      inputSchema: { taskId },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     async ({ taskId }) => {
-      // The id comes from Gemini, so encode it: "a/../b" must stay one path segment, not change the URL.
-      const res = await fetchTasks(googleToken, `${TASKS_URL}/${encodeURIComponent(taskId)}`, {
+      const res = await fetchTasks(googleToken, taskUrl(taskId), {
         method: "PATCH", // PATCH changes only the fields we send
         body: JSON.stringify({ status: "completed" }),
       });
-      if (res.status === 404) return fail("No task with that id. Call tasks_list to get current ids.");
-      if (!res.ok) return fail(`Google Tasks returned HTTP ${res.status}.`);
+      if (!res.ok) return refused(res.status);
       return ok({ task: toTask((await res.json()) as GoogleTask) });
+    },
+  );
+
+  server.registerTool(
+    "tasks_update",
+    {
+      title: "Update task",
+      description:
+        "Changes one task's title, notes or due date. Send only the fields to change; the others stay as they are. Get the task's id from tasks_list first.",
+      inputSchema: {
+        taskId,
+        title: z.string().min(1).max(1024).optional().describe("New title."),
+        notes: z.string().max(8192).optional().describe("New details. Replaces the old ones."),
+        due: z.iso.date().optional().describe("New due date, YYYY-MM-DD. A due date can be changed, not removed."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ taskId, title, notes, due }) => {
+      if (title === undefined && notes === undefined && due === undefined) {
+        return fail("Nothing to change. Send a new title, notes or due date.");
+      }
+      const res = await fetchTasks(googleToken, taskUrl(taskId), {
+        method: "PATCH",
+        body: JSON.stringify({ title, notes, due: toGoogleDate(due) }), // JSON drops the undefined ones
+      });
+      if (!res.ok) return refused(res.status);
+      return ok({ task: toTask((await res.json()) as GoogleTask) });
+    },
+  );
+
+  server.registerTool(
+    "tasks_delete",
+    {
+      title: "Delete task",
+      description: "Deletes one task. This can't be undone. Get the task's id from tasks_list first.",
+      inputSchema: { taskId },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+    },
+    async ({ taskId }) => {
+      const res = await fetchTasks(googleToken, taskUrl(taskId), { method: "DELETE" });
+      if (!res.ok) return refused(res.status);
+      return ok({ deleted: taskId }); // Google answers 204 with no body
+    },
+  );
+
+  server.registerTool(
+    "tasks_get",
+    {
+      title: "Get task",
+      description: "Returns one task by its id.",
+      inputSchema: { taskId },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ taskId }) => {
+      const res = await fetchTasks(googleToken, taskUrl(taskId));
+      if (!res.ok) return refused(res.status);
+      const task = (await res.json()) as GoogleTask;
+      return task.deleted ? fail(NO_TASK) : ok({ task: toTask(task) });
     },
   );
 }
