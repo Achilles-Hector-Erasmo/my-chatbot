@@ -7,7 +7,7 @@ import { visibleText } from "../title";
 // summarizeCall: the one-line text on an approval card. Phase 4 (tasks: 4c, calendar event + Gmail draft: 4e, Discord: 4f).
 // Every field is optional: this data comes from preview APIs, so a missing field must not crash the chat.
 type When = { date?: string; dateTime?: string };
-export type GEvent = { summary?: string; start?: When; end?: When; location?: string; htmlLink?: string };
+export type GEvent = { id?: string; summary?: string; start?: When; end?: When; location?: string; htmlLink?: string };
 type GMessage = { id?: string; sender?: string; subject?: string; date?: string; snippet?: string; plaintextBody?: string };
 type GTask = { id: string; title: string; due?: string; status: string };
 type GDraft = { toRecipients?: string[]; subject?: string; viewUrl?: string };
@@ -43,6 +43,9 @@ export function toDisplay(tool: string, output: unknown): ToolDisplay | null {
     case "get_event":
     case "create_event": // the new event, in the same card as list_events
       return { kind: "events", items: [toEvent(o as GEvent)] };
+    case "update_event":
+    case "respond_to_event": // the changed event; without one, the card keeps naming the item (target.ts)
+      return (o as GEvent).id ? { kind: "events", items: [toEvent(o as GEvent)] } : null;
     case "search_threads": // one row per thread: its newest message
       return { kind: "emails", items: (o.threads ?? []).flatMap((t) => (t.messages ?? []).slice(-1).map(email)) };
     case "get_thread":
@@ -63,10 +66,13 @@ export function toDisplay(tool: string, output: unknown): ToolDisplay | null {
     case "tasks_list":
       return { kind: "tasks", items: (o.tasks ?? []).map(task) };
     case "tasks_create":
+    case "tasks_update":
     case "tasks_complete": // the changed task, in the same card as tasks_list
       return o.task ? { kind: "tasks", items: [task(o.task)] } : null;
     default:
-      return null; // list_calendars, suggest_time: the model's answer is enough
+      // list_calendars, suggest_time: the model's answer is enough.
+      // delete_event, tasks_delete: never a result card, even if the output holds the event. A deleted item must not look alive.
+      return null;
   }
 }
 

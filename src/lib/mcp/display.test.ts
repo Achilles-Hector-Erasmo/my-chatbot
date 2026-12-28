@@ -69,6 +69,23 @@ describe("toDisplay", () => {
     expect(toDisplay("list_calendars", { calendars: [] })).toBeNull();
     expect(toDisplay("delete_event", {})).toBeNull();
   });
+
+  it("shows a changed or answered event and a changed task in their usual cards", () => {
+    const moved = { id: "e1", summary: "Test S3", start: { dateTime: "2026-12-29T16:00:00+08:00" } };
+    for (const tool of ["update_event", "respond_to_event"]) {
+      expect(toDisplay(tool, moved)).toMatchObject({ kind: "events", items: [{ title: "Test S3", start: "2026-12-29T16:00:00+08:00" }] });
+      // No event in the output: null, so the card keeps the item found before the approval.
+      for (const output of [null, {}, { text: "OK" }, { summary: "No id" }]) expect(toDisplay(tool, output)).toBeNull();
+    }
+    const task = { id: "t1", title: "Test S3b", due: "2026-12-30", status: "needsAction" };
+    expect(toDisplay("tasks_update", { task })).toEqual({ kind: "tasks", items: [task] });
+    expect(toDisplay("tasks_update", {})).toBeNull();
+  });
+
+  it("never shows a deleted item as if it were alive", () => {
+    expect(toDisplay("delete_event", { id: "e1", summary: "Test S3", start: { date: "2026-12-29" } })).toBeNull();
+    expect(toDisplay("tasks_delete", { deleted: "t1", task: { id: "t1", title: "Test S3", status: "needsAction" } })).toBeNull();
+  });
 });
 
 // The text on an approval card. Gemini wrote the input, so expect anything.

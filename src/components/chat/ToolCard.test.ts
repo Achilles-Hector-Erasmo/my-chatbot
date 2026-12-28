@@ -16,8 +16,8 @@ describe("ToolCard and the item a call changes", () => {
   });
 
   it("names the item of a delete that succeeded", () => {
-    const card = words(html({ tool: "tasks_delete", status: "succeeded", display: milk }));
-    expect(card).toMatch(/^✓ .* Buy milk · due Wed, Dec 30, 2026$/);
+    const card = html({ tool: "tasks_delete", status: "succeeded", display: milk });
+    expect(words(card)).toBe("✓ Delete task Buy milk · due Wed, Dec 30, 2026");
   });
 
   it("shows only the header line when the lookup had failed, exactly as without an item", () => {

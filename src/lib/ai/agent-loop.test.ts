@@ -74,6 +74,43 @@ describe("runAgentLoop and approvals", () => {
   });
 });
 
+describe("runAgentLoop and deletes", () => {
+  const deletes = [
+    { tool: "tasks_delete", args: { taskId: "t1" }, lookup: "tasks_get", server: "productivity" },
+    { tool: "delete_event", args: { eventId: "e1" }, lookup: "get_event", server: "calendar" },
+  ];
+
+  it.each(deletes)("runs $tool once, without a card, in Allow all", async ({ tool, args, server }) => {
+    const { result, callTool, asked } = await run(tool, args, "allow_all");
+    expect(asked).toBe(false);
+    expect(callTool).toHaveBeenCalledExactlyOnceWith(server, tool, args, expect.any(AbortSignal));
+    expect(result).toMatchObject({ status: "complete", toolCalls: [{ tool, status: "succeeded" }] });
+  });
+
+  it.each(deletes.flatMap((d) => (["ask", "smart"] as const).map((mode) => ({ ...d, mode }))))(
+    "asks before $tool in $mode, after only the lookup",
+    async ({ tool, args, lookup, server, mode }) => {
+      vi.spyOn(console, "error").mockImplementation(() => {}); // the fake session finds no item
+      const { result, callTool, asked } = await run(tool, args, mode);
+      expect(asked).toBe(true);
+      expect(callTool).toHaveBeenCalledExactlyOnceWith(server, lookup, args, expect.any(AbortSignal));
+      expect(result).toMatchObject({ status: "awaiting_approval", toolCalls: [{ tool, status: "pending_approval" }] });
+    },
+  );
+
+  // Google may answer a delete with the whole event: the card must keep the item, not show that event as alive.
+  it.each([
+    ["tasks_delete", { taskId: "t1" }, { deleted: "t1" }],
+    ["delete_event", { eventId: "e1" }, { id: "e1", summary: "Test S3", start: { date: "2026-12-29" } }],
+  ])("keeps the item's name after an approved %s", async (tool, input, structuredContent) => {
+    const display = { kind: "target", item: tool === "tasks_delete" ? "task" : "event", title: "Test S3", when: "2026-12-29" };
+    const session = { callTool: vi.fn().mockResolvedValue({ content: [], structuredContent }) } as unknown as McpSession;
+    const record = { id: "c1", tool, input, risk: "low", status: "running", display } as ToolCallRecord;
+    await executeTool({ session, tools: [{ name: tool }], send: vi.fn(), signal: new AbortController().signal }, record);
+    expect(record).toMatchObject({ status: "succeeded", display });
+  });
+});
+
 describe("runAgentLoop and a mode changed mid-reply", () => {
   it("applies the new mode from the next step", async () => {
     modelReplies(modelCalls("tasks_create", { title: "First" }));

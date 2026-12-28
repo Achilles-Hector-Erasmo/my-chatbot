@@ -34,6 +34,7 @@ describe("isAction", () => {
 
   it("is true for tools that change something, and for unknown tools", () => {
     for (const tool of ["tasks_create", "create_draft", "create_event", "discord_post", "made_up"]) expect(isAction(tool)).toBe(true);
+    for (const tool of ["update_event", "delete_event", "respond_to_event", "tasks_update", "tasks_delete"]) expect(isAction(tool)).toBe(true);
   });
 });
 

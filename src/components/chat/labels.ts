@@ -12,8 +12,13 @@ const LABELS: Record<string, string> = {
   get_message: "Email",
   tasks_list: "Tasks",
   tasks_create: "Create task",
+  tasks_update: "Update task",
   tasks_complete: "Complete task",
+  tasks_delete: "Delete task",
   create_event: "Create event",
+  update_event: "Update event",
+  delete_event: "Delete event",
+  respond_to_event: "Reply to invitation",
   create_draft: "Create Gmail draft",
   discord_post: "Discord post",
 };
@@ -50,6 +55,8 @@ export function savedToolState(status: SavedStatus, error?: string | null): { st
 /** The approval card's second line: whose stuff changes if the user approves. */
 export function whoIsAffected(tool: string, risk: "low" | "high"): string {
   if (tool === "create_event") return risk === "high" ? "Your guests get an email invitation." : "Only your calendar.";
+  if (tool === "update_event" || tool === "delete_event") return "Any guests may get an email."; // the call doesn't say if there are any
+  if (tool === "respond_to_event") return "The organizer sees your reply and may get an email.";
   if (tool === "create_draft") return "Only you: it's saved as a draft, not sent.";
   if (tool === "discord_post") return "Everyone in the Discord channel will see it.";
   if (tool.startsWith("tasks_")) return "Only your Google Tasks.";
