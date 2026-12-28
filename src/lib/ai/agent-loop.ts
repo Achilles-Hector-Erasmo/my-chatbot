@@ -102,7 +102,7 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
 
     let response: Record<string, unknown>;
     const known = tools.some((t) => t.name === tool); // unknown tools fail in executeTool, no card for them
-    if (known && risk !== "read_only" && needsApproval(mode, risk)) {
+    if (known && risk !== "read_only" && needsApproval(mode, risk, tool)) {
       record.status = "pending_approval";
       send({ type: "approval-required", toolCallId: record.id!, tool, risk, summary: summarizeCall(tool, input), input });
       response = pendingResponse(record.id!);
