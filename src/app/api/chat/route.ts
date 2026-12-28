@@ -64,28 +64,31 @@ export async function POST(request: Request) {
     if (!googleToken) send({ type: "reconnect-google" }); // chat still works, just without tools
 
     const session = googleToken ? createMcpSession(googleToken, user.name) : null;
-    const tools = session ? await loadTools(session) : [];
+    try {
+      const tools = session ? await loadTools(session) : [];
 
-    const result = await runAgentLoop({
-      contents: toGeminiContents(history),
-      systemInstruction: buildSystemPrompt({ userName: user.name, timeZone, hasTools: tools.length > 0 }),
-      messageId: assistantId,
-      getMode: async () => (await getConversation(user.id, id))?.approvalMode ?? "ask", // gone: ask
-      send,
-      signal: request.signal, // fires when the browser aborts (Stop button / closed tab)
-      session,
-      tools,
-    });
-    await session?.close();
+      const result = await runAgentLoop({
+        contents: toGeminiContents(history),
+        systemInstruction: buildSystemPrompt({ userName: user.name, timeZone, hasTools: tools.length > 0 }),
+        messageId: assistantId,
+        getMode: async () => (await getConversation(user.id, id))?.approvalMode ?? "ask", // gone: ask
+        send,
+        signal: request.signal, // fires when the browser aborts (Stop button / closed tab)
+        session,
+        tools,
+      });
 
-    if (result.text || result.parts.length || result.toolCalls.length) {
-      const { text: content, parts, status, model, toolCalls } = result;
-      await saveAssistantTurn({ id: assistantId, conversationId: id, role: "assistant", content, parts, status, model }, toolCalls);
+      if (result.text || result.parts.length || result.toolCalls.length) {
+        const { text: content, parts, status, model, toolCalls } = result;
+        await saveAssistantTurn({ id: assistantId, conversationId: id, role: "assistant", content, parts, status, model }, toolCalls);
+      }
+      await touchConversation(id);
+
+      if (result.error) send({ type: "error", ...result.error });
+      send({ type: "done", messageId: assistantId, status: result.status });
+    } finally {
+      await session?.close(); // last: saving the turn must not wait for a slow connection
     }
-    await touchConversation(id);
-
-    if (result.error) send({ type: "error", ...result.error });
-    send({ type: "done", messageId: assistantId, status: result.status });
   });
 
   return new Response(body, { headers: NDJSON_HEADERS });

@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runAgentLoop } from "@/lib/ai/agent-loop";
-import { getConversation } from "@/lib/db/queries";
+import { getConversation, saveAssistantTurn } from "@/lib/db/queries";
 import { POST } from "./route";
 
 // What this route hands to the agent loop. The loop, the database, Google and MCP are fakes: nothing leaves this machine.
 vi.mock("@/lib/session", () => ({ getUser: async () => ({ id: "u1", name: "Test" }) }));
 vi.mock("@/lib/google", () => ({ getGoogleToken: async () => "token" }));
-vi.mock("@/lib/mcp/client", () => ({ createMcpSession: () => ({ close: async () => {} }) }));
+const { close } = vi.hoisted(() => ({ close: vi.fn() }));
+vi.mock("@/lib/mcp/client", () => ({ createMcpSession: () => ({ close }) }));
 vi.mock("@/lib/mcp/registry", () => ({ loadTools: async () => [] }));
 vi.mock("@/lib/ai/agent-loop", () => ({ runAgentLoop: vi.fn() }));
 vi.mock("@/lib/db", () => ({ db: { insert: () => ({ values: async () => {} }) } }));
@@ -22,15 +23,16 @@ vi.mock("@/lib/db/queries", () => ({
 const CHAT = "11111111-1111-4111-8111-111111111111";
 const chat = (approvalMode: string) => ({ id: CHAT, title: "Test", approvalMode }) as never;
 
-/** Sends one message to an existing chat and reads the whole reply stream. */
-async function send() {
+function post() {
   const body = JSON.stringify({ conversationId: CHAT, text: "Hi" });
-  const res = await POST(new Request("http://localhost/api/chat", { method: "POST", body }));
-  return res.text();
+  return POST(new Request("http://localhost/api/chat", { method: "POST", body }));
 }
+/** Sends one message to an existing chat and reads the whole reply stream. */
+const send = async () => (await post()).text();
 
 beforeEach(() => {
   vi.clearAllMocks();
+  close.mockReset().mockResolvedValue(undefined);
   vi.mocked(getConversation).mockReset().mockResolvedValue(chat("allow_all"));
   vi.mocked(runAgentLoop).mockResolvedValue({ status: "complete", parts: [], text: "Hello", model: "fake", toolCalls: [] });
 });
@@ -45,5 +47,23 @@ describe("POST /api/chat and the approval mode", () => {
     vi.mocked(getConversation).mockResolvedValue(null as never);
     expect(await getMode()).toBe("ask");
     expect(getConversation).toHaveBeenLastCalledWith("u1", CHAT); // only the user's own chat
+  });
+});
+
+describe("POST /api/chat and closing the MCP session", () => {
+  it("saves the turn and sends done, even when closing never finishes", async () => {
+    close.mockReturnValue(new Promise(() => {}));
+    const reader = (await post()).body!.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    while (!text.includes('"type":"done"')) text += (await reader.read()).value; // the stream itself stays open
+    expect(saveAssistantTurn).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("closes the session when saving fails", async () => {
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    vi.mocked(saveAssistantTurn).mockRejectedValueOnce(new Error("database down"));
+    expect(await send()).toContain('"type":"error"');
+    expect(close).toHaveBeenCalledOnce();
   });
 });
