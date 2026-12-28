@@ -15,6 +15,13 @@
       "when": 1795397170836,
       "tag": "0001_cultured_agent_zero",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798437495794,
+      "tag": "0002_background_replies",
+      "breakpoints": true
     }
   ]
 }

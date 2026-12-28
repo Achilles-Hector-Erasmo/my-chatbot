@@ -13,11 +13,12 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | 1 | C8 Clear tool errors and cut-off replies | **Done** (PR #19) | `fix/tool-states` | No | No |
 | 2 | C6 Rename chats | **Done** (PR #21) | `feat/rename-chats` | No | No |
 | 3 | S2 Today/Upcoming home screen | **Done** (PR #22) | `feat/today-screen` | No | No |
-| 4 | S3 AI edits tasks and events | In review (PR) | `feat/edit-tools` | No | Yes: `policy.ts` |
-| 5 | M1 Reply survives closing the tab | Plan ready; measure first | `feat/background-replies` | Yes | Maybe |
+| 4 | S3 AI edits tasks and events | **Done** (PR #23) | `feat/edit-tools` | No | Yes: `policy.ts` |
+| 5 | M1 Reply survives closing the tab | In progress | `feat/background-replies` | Yes | Maybe |
 | 6 | S1 Own task data | Planned | | Yes | No |
 | 7 | M2 Edit messages, with branches | Planned | | Yes | No |
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
+| – | C9 Retry keeps the same chat (bug) | To do, separate session | `fix/retry-same-chat` | No expected | No |
 | – | Push reminders (daily digest) | **Shelved** | | Yes | No |
 
 Why this order: the smallest and safest first, the most visible value for students next, and the schema changes last.
@@ -72,11 +73,33 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Plan: docs/plans/s3-edit-tools.md
 
 ### M1 Reply survives closing the tab
-- Verify first: alt-tab, minimizing and switching chats inside the app should already keep streaming, because Cache Components keeps up to 3 pages alive.
+- Measured (2026-12-28, `npm run dev`): alt-tab, minimizing and switching from an existing chat keep streaming. A reload, closing the tab or **New chat** cuts the reply off. If no text had arrived yet, nothing is saved and only the question shows, with no status. If some had, the partial text is saved as "(stopped)".
+- Measured: switching away from a brand-new chat also came back with only the question. Not clear whether that switch reloaded the page; the plan covers both cases.
+- Measured: one full 2,500-word reply took 147 s in dev. On the live site the 60 s limit would cut it, so the text so far must be saved while it streams.
+- Decided (2026-12-28): website on a computer only for now. Phone lock and app switching are not measured.
+- Decided: Stop may take about a second. Poll for a running reply only while the tab is visible. A turn that pauses for an approval still ends the request.
+- To confirm on the live site after the merge: a reply finishes after the tab closes, and Stop ends it on the server. Not measured before; Vercel cancels on disconnect only if `supportsCancellation` is set, and it isn't.
+- Order matters: run the migration before the new `schema.ts` is used, in dev or on the live site. Drizzle names every column on insert, so one missing column fails every message.
 - The gap: `/api/chat` passes `request.signal` to the loop, so a reload, closing the tab or **New chat** (a full page load) stops the reply.
-- The plan: finish the turn on the server with `after()`, make Stop its own request, add a `streaming` message status (migration), and have the client poll the database when you come back. No Redis.
+- The plan: finish the turn on the server with `after()`, make Stop its own request, add a `streaming` message status plus `heartbeat_at` and `cancel_requested_at` (migration `0002`, applied 2026-12-28), and have the client poll the database when you come back. No Redis.
+- Decided (2026-12-28): one small database write per second while a reply runs. It saves the text so far, renews `heartbeat_at` and reads the Stop request. A `streaming` reply with no heartbeat for 15 s shows as cut off (replaces the plan's 70 s rule). The final save waits for a write still on its way, so older text can't overwrite it.
+- Decided: a reply ends cleanly at 55 s, in dev too, so its text and tool calls are saved before the 60 s limit.
+- Decided: closing the tab cancels nothing. In Allow all, tools keep running; only Stop ends them.
+- Decided: a message sent while a reply is running in that chat is refused ("A reply is still running. Wait or press Stop."). Checked and saved in one transaction, before waiting approvals are cancelled.
+- Decided: an empty reply that failed or was cut off is kept and labelled "(cut off)", so a question never stands alone. Retry skips or removes it.
+- Decided: the client polls a small endpoint for the one running reply, not `router.refresh()`: `ChatView` ignores new props, and after a new chat's `replaceState` the router still thinks it is on "/". A dropped connection also switches to polling.
+- Decided: Stop keeps the connection open and shows "Stopping…". The stream sends the message id first, so a brand-new chat can be stopped too.
+- If the chat is deleted while a reply runs, the reply stops.
 - The limit: the 60 s `maxDuration` still applies.
-- Plan: docs/plans/m1-background-replies.md (starts with a no-code measurement step)
+- Plan: docs/plans/m1-background-replies.md. Where it differs from this card, the card is right.
+
+### C9 Retry keeps the same chat (bug)
+- Seen (2026-12-28): in a new chat, when the first message fails with a 500, each Retry adds another chat with the same name to the sidebar.
+- Cause: `POST /api/chat` creates the conversation first, but the browser learns its id only from the `conversation` event in the stream. If anything fails in between (saving the message, reading the history, getting the Google token), the reply is a plain 500 without the id, so Retry starts a new chat.
+- Scope: a first message that fails and is retried, however many times, leaves one chat in the sidebar.
+- Boundaries: Retry must not save the question twice (`isRepeatOf`), and must still refuse a chat that belongs to someone else.
+- Done means: a route test where the first save fails and the retry succeeds ends with one conversation and one user message.
+- Open: how to fix it: send the id with the error, create the chat and its first message in one transaction, or let the browser choose the id? After a failure with no retry, should the chat stay in the sidebar or not?
 
 ### S1 Own task data
 - A Neon copy of the user's Google Tasks: faster S2, a place for C3's reminder time, a change history.
