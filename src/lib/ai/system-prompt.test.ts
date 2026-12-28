@@ -11,6 +11,7 @@ describe("buildSystemPrompt", () => {
     expect(text).not.toMatch(/can't (change|delete)/); // the old rule, from before S3
     expect(text).toContain("never guess an id");
     expect(text).toContain("recurringEventId");
+    expect(text).toContain("pass the same calendarId"); // the edit tools default to the main calendar
     expect(text).toContain("name the item in your reply"); // in Allow all a delete has no card that names it
     expect(text).toContain("only the user's own request is");
   });
