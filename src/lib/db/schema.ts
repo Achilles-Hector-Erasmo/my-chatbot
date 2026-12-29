@@ -8,7 +8,7 @@ export * from "./auth-schema";
 
 export const approvalMode = pgEnum("approval_mode", ["ask", "smart", "allow_all"]);
 export const messageRole = pgEnum("message_role", ["user", "assistant"]);
-export const messageStatus = pgEnum("message_status", ["complete", "interrupted", "awaiting_approval"]);
+export const messageStatus = pgEnum("message_status", ["complete", "interrupted", "awaiting_approval", "streaming"]);
 export const toolRisk = pgEnum("tool_risk", ["read_only", "low", "high"]);
 export const toolCallStatus = pgEnum("tool_call_status", ["pending_approval", "approved", "rejected", "running", "succeeded", "failed"]);
 
@@ -37,6 +37,8 @@ export const message = pgTable(
      parts: jsonb("parts").$type<Part[]>(), // raw Gemini parts (keeps thoughtSignature) for history replay
      status: messageStatus("status").notNull().default("complete"),
      model: text("model"), // for fallback tracking to tag which Gemini model is being used
+     heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }), // renewed every second while the server writes this reply; old = the server was cut off
+     cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }), // Stop was pressed; the running turn reads it and ends
      createdAt: createdAt(),
     },
     (t) => [index("message_conversation_idx").on(t.conversationId, t.createdAt)],

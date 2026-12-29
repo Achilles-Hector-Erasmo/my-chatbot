@@ -60,6 +60,7 @@ describe("statusText", () => {
     expect(statusText({ kind: "thinking" }, false)).toBe("Thinking…");
     expect(statusText({ kind: "running", label: "Tasks" }, false)).toBe("Running: Tasks…");
     expect(statusText({ kind: "writing" }, false)).toBe("Writing…");
+    expect(statusText({ kind: "stopping" }, false)).toBe("Stopping…");
   });
 
   it("adds 'still working' when a phase takes over 10 s", () => {
@@ -77,5 +78,6 @@ describe("outcomeText", () => {
     expect(outcomeText("complete")).toBe("Reply ready.");
     expect(outcomeText("awaiting_approval")).toBe("Waiting for your approval.");
     expect(outcomeText("interrupted")).toBe("Reply stopped.");
+    expect(outcomeText("cut_off")).toBe("Reply cut off.");
   });
 });

@@ -1,5 +1,6 @@
 import "server-only";
 import type { Content, FunctionCall, FunctionDeclaration, Part } from "@google/genai";
+import { INTERRUPTED } from "@/components/chat/labels";
 import type { toolCall } from "../db/schema";
 import type { McpSession } from "../mcp/client";
 import { summarizeCall, toDisplay } from "../mcp/display";
@@ -12,6 +13,7 @@ import type { Send } from "../stream/encode";
 import { isRetryable } from "./fallback";
 import { openModelStream } from "./gemini";
 import { appendParts, turnToContents } from "./history";
+import { hitTimeLimit } from "./keep-alive";
 import { pendingResponse } from "./pending";
 
 // The agent loop, plan §5.3: ask the model → run the tools it asks for → give it the results → repeat.
@@ -70,7 +72,8 @@ export async function executeTool(ctx: ToolContext, record: ToolCallRecord): Pro
   } catch (e) {
     const raw = (e instanceof Error ? e.message : String(e)).slice(0, 500); // for the server log and the 401 check
     // Check Stop first: the MCP SDK reports an aborted call as RequestTimeout, which would read "no answer in time".
-    const message = signal.aborted ? "Stopped." : describeToolError(e);
+    // The time limit is not the user's Stop, and the tool may still have done its work: say to check.
+    const message = hitTimeLimit(signal) ? INTERRUPTED : signal.aborted ? "Stopped." : describeToolError(e);
     record.status = "failed";
     record.error = message;
     if (!signal.aborted) console.error(`[tool ${tool}]`, raw);
@@ -165,7 +168,7 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
       if (t.status === "pending_approval") Object.assign(t, { status: "rejected", error: "Stopped.", completedAt: new Date() });
     }
     const result = { status: "interrupted" as const, parts, text, model, toolCalls };
-    if (signal.aborted) return result; // user pressed Stop: not an error
+    if (signal.aborted) return result; // Stop or the time limit: not an error
     console.error("[agent loop]", e);
     return {
       ...result,
