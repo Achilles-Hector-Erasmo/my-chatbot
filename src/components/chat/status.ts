@@ -62,6 +62,15 @@ export function isAction(tool: string): boolean {
   return classifyRisk(tool, {}) !== "read_only";
 }
 
+type Call = { tool: string; status: string; error?: string | null };
+
+/** An action among these calls ran, or may have. One the user cancelled, or never decided on, did not. */
+export const mayHaveActed = (calls: Call[]) =>
+  calls.some(
+    ({ tool, status, error }) =>
+      isAction(tool) && status !== "pending_approval" && !(status === "failed" && (error === "Rejected." || error?.startsWith("Skipped"))),
+  );
+
 /** The server's own error, with the same warning if an action started before it. */
 export const errorText = (message: string, actionStarted: boolean) => (actionStarted ? `${message} ${CHECK_FIRST}` : message);
 

@@ -3,6 +3,7 @@
 // Two requests stream into a message: /api/chat (a new reply) and /api/tool-calls/[id] (a paused reply continues).
 // Phase 4: the approval-mode picker sits bottom-left inside the message box. A new chat sends its mode with the first message.
 // A failed reply shows an ErrorCard, also after a reload (C13); its Retry resends the same text without adding a second user bubble.
+// Editing a question sends it again after the message before it: a new version, on screen instead of the old one (M2).
 // A reply that runs on the server without a stream here (page reloaded, connection dropped) is polled instead (poll.ts, M1).
 // While streaming, the reply shows its phase (Sending → Thinking → Running: tool → Writing); one sr-only region reads it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -12,6 +13,7 @@ import { readEvents } from "@/lib/stream/parse";
 import { isAlreadyAsked } from "@/lib/stream/retry";
 import { Composer } from "./Composer";
 import type { Decision } from "./ConfirmCard";
+import { draftId, lastSavedId } from "./draft";
 import { ErrorCard } from "./ErrorCard";
 import { toolLabel } from "./labels";
 import { notifyConversationsChanged } from "./ConversationLinks";
@@ -268,22 +270,29 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     }
   }
 
-  function send(text: string, retry = false) {
-    const draftId = `draft-${Date.now()}`;
-    setMessages((m): ChatMessage[] => [
+  /** before: the messages that the new question follows. An edit leaves out the old question and everything after it. */
+  function send(text: string, retry = false, before = messages) {
+    const replyId = draftId();
+    setMessages([
       // Retry: an empty reply is replaced, here and in the database (startTurn).
-      ...(retry && isEmptyCutOff(m.at(-1)) ? m.slice(0, -1) : m).map(skipPending),
+      ...(retry && isEmptyCutOff(before.at(-1)) ? before.slice(0, -1) : before).map(skipPending),
       // A cut-off reply with text or tools stays visible: it may be worth reading, and its tools may have run.
       // The question isn't shown twice, and the server doesn't save it twice.
-      ...(retry && isAlreadyAsked(m, text)
+      ...(retry && isAlreadyAsked(before, text)
         ? []
-        : [{ id: crypto.randomUUID(), role: "user" as const, content: text, status: "complete" as const }]),
-      { id: draftId, role: "assistant", content: "", status: "streaming" },
+        : [{ id: draftId(), role: "user" as const, content: text, status: "complete" as const }]),
+      { id: replyId, role: "assistant", content: "", status: "streaming" },
     ]);
     // approvalMode only counts when this message creates the chat; afterwards changeMode() saves it.
     const confirmAllowAll = mode === "allow_all" ? true : undefined;
-    const body = { conversationId: convoId, text, approvalMode: mode, confirmAllowAll, retry: retry || undefined };
-    return stream("/api/chat", body, draftId, text);
+    // parentId: Gemini reads what is on screen here, also if another tab went on with this chat.
+    const parentId = convoId ? lastSavedId(before) : undefined;
+    const body = { conversationId: convoId, parentId, text, approvalMode: mode, confirmAllowAll, retry: retry || undefined };
+    return stream("/api/chat", body, replyId, text);
+  }
+
+  function editQuestion(id: string, text: string) {
+    return send(text, false, messages.slice(0, messages.findIndex((m) => m.id === id)));
   }
 
   async function changeMode(next: ApprovalMode) {
@@ -324,6 +333,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
         busy={busy}
         onDecide={decide}
         onSuggest={send}
+        onEdit={editQuestion}
         emptyState={emptyState}
         active={activeId ? { id: activeId, status } : undefined}
       />
