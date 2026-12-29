@@ -143,7 +143,7 @@ All variables are validated with Zod at startup (`src/lib/env.ts`); the server r
 | `BETTER_AUTH_URL` | yes | App URL, e.g. `http://localhost:3000` |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | yes | Google OAuth client (Web application) |
 | `GEMINI_API_KEY` | yes | Gemini API key |
-| `GEMINI_MODELS` | yes | Model chain in order, each with optional `:minimal\|low\|medium\|high` (default low; Gemini 4 never gets minimal). Busy (429/500/503/504): retry once, then the next model. No first chunk in 10 s: skip to the next model (not the last one) |
+| `GEMINI_MODELS` | yes | Model chain in order, each with optional `:minimal\|low\|medium\|high` (default low; Gemini 4 never gets minimal). Busy (429/500/503/504): retry once, then the next model. No first chunk in 10 s: the next model starts beside it and the first to answer is used, so a slow message can use one request per model |
 | `GOOGLE_CALENDAR_MCP_URL` | yes | `https://calendarmcp.googleapis.com/mcp/v1` |
 | `GOOGLE_GMAIL_MCP_URL` | yes | `https://gmailmcp.googleapis.com/mcp/v1` |
 | `OUR_MCP_URL` | yes | Our MCP server, e.g. `http://localhost:3000/api/mcp` |
@@ -178,7 +178,7 @@ Tests cover the risk policy, approval bookkeeping, tool-result display (includin
 
 | Situation | What happens |
 |---|---|
-| Gemini busy (429/500/503/504) or slow (no first chunk in 10 s) | Retries once (busy) or skips (slow), then moves down the `GEMINI_MODELS` chain and shows a notice; if every model is busy, says so (try again in a minute) |
+| Gemini busy (429/500/503/504) or slow (no first chunk in 10 s) | Busy: retries once, then moves down the `GEMINI_MODELS` chain. Slow: starts the next model beside it, uses the first to answer and cancels the others. Shows a notice if the answer isn't from the first model; if every model is busy, says so (try again in a minute) |
 | Google sign-in expired or missing | "Reconnect Google" banner; chat still works without tools |
 | Home screen: no Google access | "Connect Google to see your tasks and events"; chat still works |
 | Home screen: Tasks or Calendar fails | "Couldn't load your tasks (or events) right now."; the other list still shows |

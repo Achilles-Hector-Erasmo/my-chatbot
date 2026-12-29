@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isRetryable, walkModels } from "./fallback";
 
 const MODELS = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-hydrogen"];
@@ -7,18 +7,16 @@ const noPause = async () => {};
 
 /**
  * A fake open(): each call takes the next outcome and logs which model it tried.
- * An Error is thrown, "ok" answers, "slow" answers after 60 ms (unless aborted first),
- * "hang" never answers (like a model stuck in a queue) until its signal aborts.
+ * An Error is thrown, "ok" answers, "hang" never answers (like a model stuck in a queue) until its signal aborts.
  */
-function script(...outcomes: (Error | "ok" | "slow" | "hang")[]) {
+function script(...outcomes: (Error | "ok" | "hang")[]) {
   const tried: string[] = [];
   const open = async (model: string, signal: AbortSignal) => {
     tried.push(model);
     const next = outcomes.shift();
     if (next instanceof Error) throw next;
-    if (next === "hang" || next === "slow") {
-      return new Promise<string>((resolve, reject) => {
-        if (next === "slow") setTimeout(() => resolve(`slow stream from ${model}`), 60);
+    if (next === "hang") {
+      return new Promise<string>((_, reject) => {
         signal.addEventListener("abort", () => reject(new Error("aborted")));
       });
     }
@@ -87,27 +85,6 @@ describe("walkModels", () => {
     expect(tried).toEqual(["gemini-3.6-flash"]);
   });
 
-  it("a model that doesn't start answering in time is skipped, without a retry", async () => {
-    const { open, tried } = script("hang", "ok");
-    const r = await walkModels({ models: MODELS, open, pause: noPause, firstChunkMs: 30 });
-    expect(r).toMatchObject({ model: "gemini-3.8-flash", fellBackFrom: "gemini-3.6-flash" });
-    expect(tried).toEqual(["gemini-3.6-flash", "gemini-3.8-flash"]);
-  });
-
-  it("a slow start is cut off: 60 ms against a 20 ms limit → the next model", async () => {
-    const { open, tried } = script("slow", "ok");
-    const r = await walkModels({ models: MODELS, open, pause: noPause, firstChunkMs: 20 });
-    expect(r.model).toBe("gemini-3.8-flash");
-    expect(tried).toEqual(["gemini-3.6-flash", "gemini-3.8-flash"]);
-  });
-
-  it("the last model has no limit: nothing is left to fall back to, so a slow answer beats an error", async () => {
-    const { open, tried } = script("hang", "hang", "slow");
-    const r = await walkModels({ models: MODELS, open, pause: noPause, firstChunkMs: 20 });
-    expect(r).toMatchObject({ model: "gemini-4-hydrogen", result: "slow stream from gemini-4-hydrogen", fellBackFrom: "gemini-3.6-flash" });
-    expect(tried).toEqual(MODELS);
-  });
-
   it("Stop while a model hangs ends the walk (it isn't mistaken for a timeout)", async () => {
     const controller = new AbortController();
     const { open, tried } = script("hang", "ok");
@@ -123,5 +100,114 @@ describe("walkModels", () => {
     // real pause (default), 1 s long: the abort after 20 ms must cut it short
     await expect(walkModels({ models: MODELS, open, signal: controller.signal, pauseMs: 1000 })).rejects.toThrow();
     expect(tried).toEqual(["gemini-3.6-flash"]);
+  });
+});
+
+describe("walkModels with slow models", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  type Plan = { after?: number; error?: Error }; // answers (or fails) after this many ms; no `after` = never
+
+  /** A fake open() with a timed plan per model. Logs when each model started and when it was cancelled. */
+  function timed(...plans: Plan[]) {
+    const begin = Date.now();
+    const started: [string, number][] = [];
+    const cancelled: string[] = [];
+    const signals = new Map<string, AbortSignal>();
+    const open = (model: string, signal: AbortSignal) => {
+      started.push([model, Date.now() - begin]);
+      signals.set(model, signal);
+      const { after, error } = plans[MODELS.indexOf(model)];
+      return new Promise<string>((resolve, reject) => {
+        if (after !== undefined) setTimeout(() => (error ? reject(error) : resolve(`stream from ${model}`)), after);
+        signal.addEventListener("abort", () => {
+          cancelled.push(model);
+          reject(new Error("aborted"));
+        });
+      });
+    };
+    return { open, started, cancelled, signals };
+  }
+  /** Runs the walk to its end and says how long it took. */
+  async function run(open: ReturnType<typeof timed>["open"], signal?: AbortSignal) {
+    const begin = Date.now();
+    const walk = walkModels({ models: MODELS, open, signal, pause: noPause }).then(
+      (r) => ({ ...r, error: undefined, ms: Date.now() - begin }),
+      (error) => ({ model: undefined, fellBackFrom: undefined, result: undefined, error, ms: Date.now() - begin }),
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    return walk;
+  }
+  const [A, B, C] = MODELS;
+
+  it("the first model answers after 20 s and the others never do → the reply comes from the first", async () => {
+    const { open, started, cancelled } = timed({ after: 20_500 }, {}, {});
+    expect(await run(open)).toMatchObject({ model: A, result: `stream from ${A}`, fellBackFrom: undefined, ms: 20_500 });
+    expect(started).toEqual([[A, 0], [B, 10_000], [C, 20_000]]);
+    expect(cancelled).toEqual([B, C]);
+  });
+
+  it("the next model answers first → it is used and the slow one is cancelled", async () => {
+    const { open, started, cancelled } = timed({ after: 20_000 }, { after: 2_000 }, {});
+    expect(await run(open)).toMatchObject({ model: B, fellBackFrom: A, ms: 12_000 });
+    expect(started).toEqual([[A, 0], [B, 10_000]]); // the third never starts
+    expect(cancelled).toEqual([A]);
+  });
+
+  it("a model that answers within 10 s runs alone", async () => {
+    const { open, started, cancelled } = timed({ after: 9_900 }, {}, {});
+    expect(await run(open)).toMatchObject({ model: A, ms: 9_900 });
+    expect(started).toEqual([[A, 0]]);
+    expect(cancelled).toEqual([]);
+  });
+
+  it("Stop still reaches the winner after it started answering", async () => {
+    const stop = new AbortController();
+    const { open, signals } = timed({}, { after: 1_000 }, {});
+    await run(open, stop.signal);
+    expect(signals.get(B)?.aborted).toBe(false);
+    stop.abort();
+    expect(signals.get(B)?.aborted).toBe(true);
+  });
+
+  it("the newest model is busy twice → the next one starts at once, beside the slow one", async () => {
+    const { open, started } = timed({ after: 30_000 }, { after: 500, error: busy(503) }, {});
+    expect(await run(open)).toMatchObject({ model: A, ms: 30_000 });
+    expect(started).toEqual([[A, 0], [B, 10_000], [B, 10_500], [C, 11_000]]);
+  });
+
+  it("an older model that fails late starts nothing extra", async () => {
+    const { open, started } = timed({ after: 12_000, error: busy(400) }, { after: 5_000 }, {});
+    expect(await run(open)).toMatchObject({ model: B, ms: 15_000 });
+    expect(started).toEqual([[A, 0], [B, 10_000]]);
+  });
+
+  it("a non-retryable error starts no more models, but a slow one may still answer", async () => {
+    const { open, started } = timed({ after: 25_000 }, { after: 100, error: busy(404) }, {});
+    expect(await run(open)).toMatchObject({ model: A, ms: 25_000 });
+    expect(started).toEqual([[A, 0], [B, 10_000]]);
+  });
+
+  it("the slow one fails too → the non-retryable error is the one reported", async () => {
+    const { open } = timed({ after: 25_000, error: busy(503) }, { after: 100, error: busy(404) }, {});
+    expect((await run(open)).error).toMatchObject({ status: 404 });
+  });
+
+  it("Stop cancels every running model at once and starts no more", async () => {
+    const stop = new AbortController();
+    const { open, started, cancelled } = timed({}, {}, {});
+    setTimeout(() => stop.abort(), 12_000);
+    const r = await run(open, stop.signal);
+    expect(r.error).toMatchObject({ name: "AbortError" });
+    expect(r.ms).toBe(12_000);
+    expect(started).toEqual([[A, 0], [B, 10_000]]);
+    expect(cancelled.toSorted()).toEqual([A, B].toSorted());
+  });
+
+  it("already stopped → no model is asked", async () => {
+    const { open, started } = timed({ after: 0 }, {}, {});
+    expect((await run(open, AbortSignal.abort())).error).toMatchObject({ name: "AbortError" });
+    expect(started).toEqual([]);
   });
 });

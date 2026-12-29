@@ -113,6 +113,16 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Done means: a route test where the first save fails and the retry succeeds ends with one conversation and one user message.
 - Open: how to fix it: send the id with the error, create the chat and its first message in one transaction, or let the browser choose the id? After a failure with no retry, should the chat stay in the sidebar or not?
 
+### C10 Answers when Gemini is slow to start
+- Seen (2026-12-28): three messages in a row on the M1 branch ended at its 55 s limit with no text. Measured on 2026-12-29 with one or two tries each: the first model in `GEMINI_MODELS` needed 19 s and 33 s to start, the other two sent nothing within 50 s. A plain API request took under 0.5 s, so it isn't the connection.
+- Cause: `walkModels` (`src/lib/ai/fallback.ts`) gave up on a model after 10 s and cancelled it, so the first model was dropped before it could answer.
+- Done: a slow model keeps its chance. After 10 s without a first chunk the next model starts beside it. The first one to answer is used and the others are cancelled, so text from two models never mixes. A busy model (429/500/503/504) is still retried once, then the next one starts.
+- Decided (2026-12-29): the extra free quota is accepted, up to one request per model for a slow message (two if a model is busy).
+- Decided: an error that isn't "busy" (a bad key, an unknown model) starts no more models, but one that is already running may still answer.
+- Limit: this applies to each step of a reply. A reply with several tool calls can still run into the 60 s limit when every step starts slowly.
+- Tried with the real Gemini (2026-12-29, one short prompt, outside the app): the second and third models started at 10 s and 20 s, the first one answered at 21.4 s and was used.
+- To confirm: a real reply in the signed-in app.
+
 ### S1 Own task data
 - A Neon copy of the user's Google Tasks: faster S2, a place for C3's reminder time, a change history.
 - Risk: two sources of truth. The Tasks API has no change notifications, so re-read on page load or on a schedule with `updatedMin`.
