@@ -26,6 +26,11 @@ describe("toChatMessage", () => {
     id: "c1", messageId: "m1", tool: "tasks_create", input: { title: "Buy milk" }, risk: "low", status: "pending_approval", display: null, error: null,
   };
 
+  it("keeps the duplicate warning of a waiting call", () => {
+    const display = { kind: "duplicate", count: 1, due: "2026-12-30" } as const;
+    expect(toChatMessage(reply, [{ ...call, display }]).tools).toMatchObject([{ status: "pending_approval", display }]);
+  });
+
   it("keeps only the message's own tool calls, and gives a waiting one its card back", () => {
     const { tools } = toChatMessage(reply, [call, { ...call, id: "c2", messageId: "other" }]);
     expect(tools).toMatchObject([{ id: "c1", status: "pending_approval", approval: { risk: "low", input: { title: "Buy milk" } } }]);
