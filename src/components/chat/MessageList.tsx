@@ -14,6 +14,7 @@ export type ChatMessage = {
   content: string;
   status: "complete" | "interrupted" | "awaiting_approval" | "streaming" | "cut_off"; // cut_off: browser only, never stored as a status
   tools?: ToolItem[];
+  cutOff?: string; // only from the database: why a cut-off reply ended, for the error with Retry
 };
 
 type Props = {

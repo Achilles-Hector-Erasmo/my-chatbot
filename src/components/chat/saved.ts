@@ -4,6 +4,7 @@ import type { listMessages, listToolCalls } from "@/lib/db/queries";
 import { summarizeCall } from "@/lib/mcp/display";
 import { savedToolState } from "./labels";
 import type { ChatMessage } from "./MessageList";
+import { CUT_OFF_ACTED, cutOffText, isAction, NO_ANSWER } from "./status";
 import type { ToolItem } from "./ToolCard";
 
 export type MessageRow = Awaited<ReturnType<typeof listMessages>>[number];
@@ -18,8 +19,18 @@ export function savedStatus({ status, alive, stopRequested, heartbeatAt }: Messa
 
 export function toChatMessage(row: MessageRow, calls: ToolCallRow[]): ChatMessage {
   const status = savedStatus(row);
-  const tools = calls.filter((c) => c.messageId === row.id).map((c) => toToolItem(c, status === "streaming"));
-  return { id: row.id, role: row.role, content: row.content, status, tools };
+  const own = calls.filter((c) => c.messageId === row.id);
+  const tools = own.map((c) => toToolItem(c, status === "streaming"));
+  const message: ChatMessage = { id: row.id, role: row.role, content: row.content, status, tools };
+  return status === "cut_off" ? { ...message, cutOff: whyCutOff(row, own) } : message;
+}
+
+/** Why a saved reply was cut off, worked out from what was saved with it (C13). */
+function whyCutOff({ status, model, content }: MessageRow, calls: ToolCallRow[]): string {
+  if (status === "streaming") return CUT_OFF_ACTED; // the server died before it could save which tools ran
+  if (!model && !content && calls.length === 0) return NO_ANSWER; // the model is saved once one answers
+  const acted = calls.some((c) => isAction(c.tool) && c.status !== "rejected" && c.status !== "pending_approval");
+  return cutOffText(true, acted);
 }
 
 /** A saved tool call → what the card shows. A call still waiting for approval gets its Approve / Reject card back. */

@@ -75,3 +75,22 @@ describe("appendParts", () => {
     expect(parts[1].thoughtSignature).toBe("c2ln");
   });
 });
+
+describe("toGeminiContents after a Retry", () => {
+  const row = (role: "user" | "assistant", content: string) => ({ role, content, parts: null });
+  const texts = (...rows: ReturnType<typeof row>[]) => toGeminiContents(rows).map((c) => `${c.role}: ${c.parts?.[0].text}`);
+
+  it("repeats the question after the cut-off reply, so Gemini answers it", () => {
+    expect(texts(row("user", "Q"), row("assistant", "Hel"))).toEqual(["user: Q", "model: Hel", "user: Q"]);
+  });
+
+  it("repeats it between two replies to the same question, in later turns too", () => {
+    expect(texts(row("user", "Q"), row("assistant", "Hel"), row("assistant", "Hello"), row("user", "Q2"))).toEqual([
+      "user: Q", "model: Hel", "user: Q", "model: Hello", "user: Q2",
+    ]);
+  });
+
+  it("skips an empty reply without repeating anything", () => {
+    expect(texts(row("user", "Q"), row("assistant", ""), row("assistant", "Hello"), row("user", "Q2"))).toEqual(["user: Q", "model: Hello", "user: Q2"]);
+  });
+});

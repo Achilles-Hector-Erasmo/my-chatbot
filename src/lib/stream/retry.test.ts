@@ -1,18 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { isEmptyReply, isRepeatOf } from "./retry";
+import { isAlreadyAsked, isEmptyReply } from "./retry";
 
-describe("isRepeatOf", () => {
-  it("is a repeat when the last message is the same user text (the failed reply saved nothing)", () => {
-    expect(isRepeatOf({ role: "user", content: "List my tasks" }, "List my tasks")).toBe(true);
+describe("isAlreadyAsked", () => {
+  const question = { role: "user", content: "List my tasks", status: "complete" };
+  const reply = (status: string) => ({ role: "assistant", content: "Your", status });
+
+  it("is true when the question is last: the failed reply saved nothing", () => {
+    expect(isAlreadyAsked([question], "List my tasks")).toBe(true);
   });
 
-  it("is not a repeat when a reply was saved after it", () => {
-    expect(isRepeatOf({ role: "assistant", content: "List my tasks" }, "List my tasks")).toBe(false);
+  it("is true past every reply that was cut off, however many there are", () => {
+    expect(isAlreadyAsked([question, reply("interrupted")], "List my tasks")).toBe(true); // a database row
+    expect(isAlreadyAsked([question, reply("cut_off"), reply("cut_off")], "List my tasks")).toBe(true); // bubbles
+    expect(isAlreadyAsked([question, reply("streaming")], "List my tasks")).toBe(true); // its server died
   });
 
-  it("is not a repeat for different text or an empty chat", () => {
-    expect(isRepeatOf({ role: "user", content: "List my tasks" }, "List my events")).toBe(false);
-    expect(isRepeatOf(undefined, "List my tasks")).toBe(false);
+  it("is false once a reply was finished: asking the same again is a new question", () => {
+    expect(isAlreadyAsked([question, reply("complete")], "List my tasks")).toBe(false);
+    expect(isAlreadyAsked([question, reply("awaiting_approval")], "List my tasks")).toBe(false);
+  });
+
+  it("is false for different text or an empty chat", () => {
+    expect(isAlreadyAsked([question], "List my events")).toBe(false);
+    expect(isAlreadyAsked([], "List my tasks")).toBe(false);
   });
 });
 

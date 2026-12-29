@@ -2,14 +2,14 @@
 // One conversation's client state: POST a request, apply its NDJSON events. Stop asks the server (stop.ts) and the stream then ends by itself.
 // Two requests stream into a message: /api/chat (a new reply) and /api/tool-calls/[id] (a paused reply continues).
 // Phase 4: the approval-mode picker sits bottom-left inside the message box. A new chat sends its mode with the first message.
-// A failed reply shows an ErrorCard; its Retry resends the same text without adding a second user bubble.
+// A failed reply shows an ErrorCard, also after a reload (C13); its Retry resends the same text without adding a second user bubble.
 // A reply that runs on the server without a stream here (page reloaded, connection dropped) is polled instead (poll.ts, M1).
 // While streaming, the reply shows its phase (Sending → Thinking → Running: tool → Writing); one sr-only region reads it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ApprovalMode } from "@/lib/mcp/policy";
 import { readEvents } from "@/lib/stream/parse";
-import { isRepeatOf } from "@/lib/stream/retry";
+import { isAlreadyAsked } from "@/lib/stream/retry";
 import { Composer } from "./Composer";
 import type { Decision } from "./ConfirmCard";
 import { ErrorCard } from "./ErrorCard";
@@ -39,6 +39,12 @@ const skipPending = (msg: ChatMessage): ChatMessage => ({
   ),
 });
 
+const lastQuestion = (messages: ChatMessage[]) => messages.findLast((m) => m.role === "user")?.content; // what a Retry sends again
+
+/** The ErrorCard for a saved reply that was cut off. */
+const savedFailure = (reply: ChatMessage | undefined, question?: string) =>
+  reply?.cutOff ? { message: reply.cutOff, retryText: question } : null;
+
 const isEmptyCutOff = (msg?: ChatMessage) => msg?.status === "cut_off" && !msg.content && !msg.tools?.length;
 
 export function ChatView({ conversationId, initialMessages, initialMode = "ask", emptyState }: Props) {
@@ -46,7 +52,9 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
   const [messages, setMessages] = useState(initialMessages);
   const [streaming, setStreaming] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [failure, setFailure] = useState<{ message: string; retryText?: string } | null>(null);
+  const [failure, setFailure] = useState<{ message: string; retryText?: string } | null>(() =>
+    savedFailure(initialMessages.at(-1), lastQuestion(initialMessages)),
+  );
   const [modelNote, setModelNote] = useState<string | null>(null); // "Switched to backup model (…)"
   const [convoId, setConvoId] = useState(conversationId);
   const [mode, setMode] = useState(initialMode);
@@ -61,7 +69,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
   // The last reply still runs on the server, but this page isn't the one streaming it: follow it until it ends.
   const last = messages.at(-1);
   const polledId = !streaming && last?.status === "streaming" ? last.id : null;
-  const question = messages.findLast((m) => m.role === "user")?.content; // what a Retry sends again
+  const question = lastQuestion(messages);
   useEffect(() => {
     if (!polledId) return;
     return pollReply(polledId, (reply) => {
@@ -78,8 +86,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
       );
       if (!reply || reply.status === "streaming") return;
       setOutcome(outcomeText(reply.status));
-      // Which tools ran may be unknown here, so always say to check.
-      if (reply.status === "cut_off") setFailure({ message: cutOffText(true, true), retryText: question });
+      setFailure(savedFailure(reply, question));
       notifyConversationsChanged();
     });
   }, [polledId, question]);
@@ -266,10 +273,9 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     setMessages((m): ChatMessage[] => [
       // Retry: an empty reply is replaced, here and in the database (startTurn).
       ...(retry && isEmptyCutOff(m.at(-1)) ? m.slice(0, -1) : m).map(skipPending),
-      // On Retry the failed message is still the last bubble: don't show it twice (the server skips it the same way).
-      // A cut-off reply stays visible (its tools may have run), so look past it. The server may have saved part of it
-      // (a dropped connection) or nothing (the time limit); in the first case a reload can show the question twice.
-      ...(retry && isRepeatOf(m.at(-1)?.status === "cut_off" ? m.at(-2) : m.at(-1), text)
+      // A cut-off reply with text or tools stays visible: it may be worth reading, and its tools may have run.
+      // The question isn't shown twice, and the server doesn't save it twice.
+      ...(retry && isAlreadyAsked(m, text)
         ? []
         : [{ id: crypto.randomUUID(), role: "user" as const, content: text, status: "complete" as const }]),
       { id: draftId, role: "assistant", content: "", status: "streaming" },
