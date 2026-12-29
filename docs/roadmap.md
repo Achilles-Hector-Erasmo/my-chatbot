@@ -15,14 +15,14 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | 3 | S2 Today/Upcoming home screen | **Done** (PR #22) | `feat/today-screen` | No | No |
 | 4 | S3 AI edits tasks and events | **Done** (PR #23) | `feat/edit-tools` | No | Yes: `policy.ts` |
 | 5 | M1 Reply survives closing the tab | **Done** (PR #24) | `feat/background-replies` | Yes | No |
-| 6 | S1 Own task data | In review (PR) | `feat/own-task-data` | Yes | No |
+| 6 | S1 Own task data | **Done** (PR #29) | `feat/own-task-data` | Yes | No |
 | 7 | M2 Edit messages, with branches | Planned | | Yes | No |
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
 | – | C10 Answers when Gemini is slow to start | **Done** (PR #25) | `fix/slow-models` | No | No |
 | – | C9 Retry keeps the same chat (bug) | **Done** (PR #26) | `fix/retry-same-chat` | No | No |
 | – | C11 + C12 Keep trying while Gemini is busy | **Done** (PR #27) | `fix/keep-trying` | No | No |
-| – | C13 Retry after a reload, with the reason | In review (PR) | `fix/retry-after-reload` | No | No |
-| – | C14 Warn about a possible duplicate task | Needs answers | | No | No |
+| – | C13 Retry after a reload, with the reason | **Done** (PR #28) | `fix/retry-after-reload` | No | No |
+| – | C14 Warn about a possible duplicate task | In review (PR) | `feat/duplicate-warning` | No | No |
 | – | Push reminders (daily digest) | **Shelved** | | Yes | No |
 
 Why this order: the smallest and safest first, the most visible value for students next, and the schema changes last.
@@ -156,14 +156,21 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Plan: docs/plans/s1-own-task-data.md. Where it differs from this card, the card is right.
 
 ### C14 Warn about a possible duplicate task
-- Scope: when the assistant wants to create a task and an open task with the same name exists, the approval card says so. Split off from S1.
-- Behavior: for example "You already have an open task with this name (due Wed, Dec 30, 2026)." Approve and Reject stay as they are: warn, don't refuse.
-- Boundaries: no change to `policy.ts`. If the check fails, the card shows without a warning.
-- Done means: creating a task whose name is already on the list shows the warning, and a new name doesn't.
-- Open, with suggested answers in brackets:
-  1. What counts as the same: the same name, or a similar one? (The same name, ignoring capitals and extra spaces)
-  2. Compare with the S1 copy or ask Google? (Ask Google: the copy is only as new as the last visit to the home screen)
-  3. Allow all, and Smart for low-risk tasks, show no card. Warn there too? (No)
+- Done: when the assistant wants to create a task and open tasks with that name exist, the approval card says so: "You already have an open task with this name (due Wed, Dec 30, 2026)." or "You already have 3 open tasks with this name (earliest due …)." It only warns: Approve and Cancel work as before.
+- How: before the card is shown, `findDuplicate` (`src/lib/mcp/duplicate.ts`) calls `tasks_same_name` on our MCP server, which reads every page of open tasks and returns only the count and the earliest due date. The result is saved in `tool_call.display` as kind `duplicate`, so the warning survives a reload. No migration.
+- Not touched: `auth.ts`, `policy.ts`, `claimToolCall`, `settleToolCall`.
+- Decided (2026-12-29): the same name means the same after ignoring capitals, extra spaces, invisible characters and the two ways to store letters like "é". Another due date still warns, and the card shows the date.
+- Decided: ask Google, not the S1 copy, which is only as new as the last visit to the home screen.
+- Decided: Smart and Allow all create tasks without a card, so they don't check or warn. The warning only appears in Ask.
+- Decided: if the check fails or takes more than 5 s, the card shows without a warning, and still asks.
+- Decided: after the decision the card doesn't mention the old tasks, because the call wasn't about them.
+- Decided: like `tasks_get`, `tasks_same_name` isn't on the allowlist, so Gemini never sees it.
+- Tested on the production build in a real browser, with a throwaway database, a scripted Google and our real task tools: 8 cases, among them matches on page 2, a reload, Google failing and Google hanging.
+- To confirm on the live site after the merge: the warning shows with the real Google Tasks.
+- Limit: two new tasks with the same name in one reply give no warning, because neither is in Google yet when the cards are made.
+- Limit: the warning is from the moment the card was made. It isn't checked again before Approve.
+- Limit: only the main task list is checked, and each new task's card reads the whole list again.
+- Not included: renaming a task to a name that already exists (`tasks_update`).
 
 ### M2 Edit messages, with branches (`<1/2>`)
 - `message.parent_id` (a tree) plus an active leaf per conversation. History sent to Gemini follows only the active path.
