@@ -18,7 +18,7 @@ import { notifyConversationsChanged } from "./ConversationLinks";
 import { MessageList, type ChatMessage } from "./MessageList";
 import { ModePicker } from "./ModePicker";
 import { pollReply } from "./poll";
-import { cutOffText, endWithoutDone, isAction, outcomeText, RUNNING_ELSEWHERE, statusText, STILL_WORKING_MS, type Phase } from "./status";
+import { cutOffText, endWithoutDone, errorText, isAction, outcomeText, RUNNING_ELSEWHERE, statusText, STILL_WORKING_MS, type Phase } from "./status";
 import { stopControl } from "./stop";
 import type { ToolItem } from "./ToolCard";
 
@@ -222,11 +222,14 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
           case "reconnect-google":
             setNotice("Google access expired. Sign out and sign in again to use Calendar, Gmail and Tasks.");
             break;
+          case "model-waiting":
+            to({ kind: "waiting" });
+            break;
           case "model-fallback":
             setModelNote(`Switched to backup model (${event.to}).`);
             break;
           case "error":
-            setFailure({ message: event.message, retryText: event.retryable ? retryText : undefined });
+            setFailure({ message: errorText(event.message, actionStarted), retryText: event.retryable ? retryText : undefined });
             break;
           case "done":
             settle({ id: event.messageId, status: event.status });

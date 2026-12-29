@@ -10,7 +10,7 @@ import { findTarget } from "../mcp/target";
 import { describeToolError, whyUnavailable } from "../mcp/tool-errors";
 import { toolOutput } from "../mcp/tool-output";
 import type { Send } from "../stream/encode";
-import { isRetryable } from "./fallback";
+import { isDailyLimit, isRetryable } from "./fallback";
 import { openModelStream } from "./gemini";
 import { appendParts, turnToContents } from "./history";
 import { hitTimeLimit } from "./keep-alive";
@@ -21,6 +21,11 @@ import { pendingResponse } from "./pending";
 // Never mcpToTool() / automatic function calling.
 const MAX_TOOL_STEPS = 5;
 const MAX_OUTPUT_CHARS = 20_000; // keeps one huge result from filling the model's context
+
+// Why there is no answer, in the user's words.
+const NO_ANSWER = "Gemini is overloaded and didn't answer in time. Try again in a few minutes.";
+const BUSY = "The AI models are busy right now. Try again in a few minutes."; // every model, even after asking again
+const QUOTA_USED = "Today's free Gemini requests are used up. They reset in the afternoon (3 or 4 PM in Manila)."; // midnight in California
 
 export type ToolCallRecord = Omit<typeof toolCall.$inferInsert, "messageId" | "conversationId">;
 
@@ -93,6 +98,7 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
   let step: Part[] = []; // what the model produced in the current step
   let text = resume?.text ?? "";
   let model = resume?.model ?? null;
+  let asking = false; // waiting for a model's first chunk
 
   async function handleCall(call: FunctionCall, mode: ApprovalMode): Promise<Part> {
     const tool = call.name ?? "";
@@ -119,6 +125,7 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
     for (let i = 0; ; i++) {
       step = [];
       const allowCalls = i < MAX_TOOL_STEPS;
+      asking = true;
       const opened = await openModelStream({
         contents: [...contents, ...turnToContents(parts)],
         systemInstruction,
@@ -126,7 +133,9 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
         tools,
         allowCalls,
         model: model ?? undefined,
+        onWaiting: () => send({ type: "model-waiting" }),
       });
+      asking = false;
       model = opened.model;
       if (opened.fellBackFrom) send({ type: "model-fallback", from: opened.fellBackFrom, to: opened.model });
 
@@ -168,13 +177,10 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
       if (t.status === "pending_approval") Object.assign(t, { status: "rejected", error: "Stopped.", completedAt: new Date() });
     }
     const result = { status: "interrupted" as const, parts, text, model, toolCalls };
-    if (signal.aborted) return result; // Stop or the time limit: not an error
+    if (asking && hitTimeLimit(signal)) return { ...result, error: { message: NO_ANSWER, retryable: true } };
+    if (signal.aborted) return result; // Stop, or the time limit in the middle of an answer: not an error
     console.error("[agent loop]", e);
-    return {
-      ...result,
-      error: isRetryable(e) // every model in GEMINI_MODELS was busy, even after a retry
-        ? { message: "The AI models are busy right now. Try again in a minute.", retryable: true }
-        : { message: "The model request failed.", retryable: true },
-    };
+    const message = isDailyLimit(e) ? QUOTA_USED : isRetryable(e) ? BUSY : "The model request failed.";
+    return { ...result, error: { message, retryable: true } };
   }
 }

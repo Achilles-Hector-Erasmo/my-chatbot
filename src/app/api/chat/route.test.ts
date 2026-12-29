@@ -168,7 +168,7 @@ describe("POST /api/chat without the browser", () => {
   it("ends at the time limit as cut off, with the text saved", async () => {
     slowLoop();
     const text = send();
-    await vi.advanceTimersByTimeAsync(55_000);
+    await vi.advanceTimersByTimeAsync(285_000);
     expect(await text).toContain('"status":"cut_off"');
     expect(finishTurn).toHaveBeenCalledWith(expect.objectContaining({ content: "Hel", status: "interrupted" }), []);
     vi.mocked(renewTurn).mockClear();

@@ -7,6 +7,7 @@ import { INTERRUPTED } from "./labels";
 export type Phase =
   | { kind: "sending" } // request sent, server hasn't answered yet
   | { kind: "thinking" } // server answered, no text yet (the model is thinking or reading a tool result)
+  | { kind: "waiting" } // no model answered yet, and the server asks them again
   | { kind: "running"; label: string } // a tool runs, e.g. "Tasks"
   | { kind: "writing" } // text is arriving
   | { kind: "stopping" }; // Stop was pressed; the server ends the reply within about a second
@@ -17,7 +18,8 @@ export const STILL_WORKING_MS = 10_000; // no new phase for this long: say so
 
 // The stream ended without "done" and nobody pressed Stop: the server hit its time limit or lost the connection. C8.
 export const CUT_OFF = "The reply was cut off before it finished. Please try again.";
-export const CUT_OFF_ACTED = "The reply was cut off. Some actions may already have run. Check them before retrying.";
+const CHECK_FIRST = "Some actions may already have run. Check them before retrying.";
+export const CUT_OFF_ACTED = `The reply was cut off. ${CHECK_FIRST}`;
 export const CUT_OFF_NO_RETRY = "The reply was cut off before it finished. Reload to see what was saved.";
 
 export function statusText(phase: Phase, slow: boolean): string {
@@ -26,12 +28,14 @@ export function statusText(phase: Phase, slow: boolean): string {
       ? "Sending…"
       : phase.kind === "thinking"
         ? "Thinking…"
-        : phase.kind === "running"
-          ? `Running: ${phase.label}…`
-          : phase.kind === "stopping"
-            ? "Stopping…"
-            : "Writing…";
-  return slow && phase.kind !== "writing" ? `${text} Still working, hang on.` : text;
+        : phase.kind === "waiting"
+          ? "Gemini is busy. Still trying…"
+          : phase.kind === "running"
+            ? `Running: ${phase.label}…`
+            : phase.kind === "stopping"
+              ? "Stopping…"
+              : "Writing…";
+  return slow && phase.kind !== "writing" && phase.kind !== "waiting" ? `${text} Still working, hang on.` : text;
 }
 
 /** For screen readers once the reply is finished (the message list itself is no longer read aloud). */
@@ -56,6 +60,9 @@ export function endWithoutDone(started: boolean, stopped: boolean) {
 export function isAction(tool: string): boolean {
   return classifyRisk(tool, {}) !== "read_only";
 }
+
+/** The server's own error, with the same warning if an action started before it. */
+export const errorText = (message: string, actionStarted: boolean) => (actionStarted ? `${message} ${CHECK_FIRST}` : message);
 
 /** The ErrorCard text for a cut-off reply. Retrying after an action started could do it twice, so warn first. */
 export function cutOffText(canRetry: boolean, actionStarted: boolean): string {

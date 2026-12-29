@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isRetryable, walkModels } from "./fallback";
+import { isDailyLimit, isRetryable, walkModels } from "./fallback";
 
 const MODELS = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-4-hydrogen"];
 const busy = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status }); // shaped like ApiError
@@ -37,6 +37,17 @@ describe("isRetryable", () => {
   });
 });
 
+const dailyLimit = Object.assign(new Error('{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}'), { status: 429 });
+
+describe("isDailyLimit", () => {
+  it("is only a 429 that names a daily quota", () => {
+    expect(isDailyLimit(dailyLimit)).toBe(true);
+    expect(isDailyLimit(busy(429))).toBe(false); // too many in a minute: soon over
+    expect(isDailyLimit(Object.assign(new Error("PerDay"), { status: 503 }))).toBe(false);
+    expect(isDailyLimit(null)).toBe(false);
+  });
+});
+
 describe("walkModels", () => {
   it("uses the first model when it answers", async () => {
     const { open, tried } = script("ok");
@@ -66,13 +77,7 @@ describe("walkModels", () => {
     expect(tried).toEqual(["gemini-3.6-flash"]);
   });
 
-  it("every model busy → throws the last error, after 2 tries each", async () => {
-    const { open, tried } = script(busy(429), busy(429), busy(503), busy(503), busy(504), busy(504));
-    await expect(walkModels({ models: MODELS, open, pause: noPause })).rejects.toMatchObject({ status: 504 });
-    expect(tried).toHaveLength(6);
-  });
-
-  it("starts at the model the turn already uses (busy ones before it are skipped)", async () => {
+  it("asks the model that answered the last step first", async () => {
     const { open, tried } = script("ok");
     const r = await walkModels({ models: MODELS, startAt: "gemini-4-hydrogen", open, pause: noPause });
     expect(r).toMatchObject({ model: "gemini-4-hydrogen", fellBackFrom: undefined });
@@ -209,5 +214,100 @@ describe("walkModels with slow models", () => {
     const { open, started } = timed({ after: 0 }, {}, {});
     expect((await run(open, AbortSignal.abort())).error).toMatchObject({ name: "AbortError" });
     expect(started).toEqual([]);
+  });
+});
+
+describe("walkModels asks again", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const [A, B, C] = MODELS;
+
+  /** answer(model, seconds) decides each request when it is made: an Error fails, true answers, a number answers after so many seconds, false never. */
+  async function walk(answer: (model: string, at: number) => Error | boolean | number, options: { startAt?: string; limit?: number; lateDailyLimit?: number } = {}) {
+    const begin = Date.now();
+    const seconds = () => Math.round((Date.now() - begin) / 1000);
+    const asked: [string, number][] = [];
+    const waiting: number[] = [];
+    const stop = new AbortController();
+    if (options.limit) setTimeout(() => stop.abort(new DOMException("limit", "TimeoutError")), options.limit * 1000);
+    const open = (model: string, signal: AbortSignal) => {
+      asked.push([model, seconds()]);
+      const now = answer(model, seconds());
+      if (now instanceof Error) return Promise.reject(now);
+      return new Promise<string>((resolve, reject) => {
+        if (now === false && options.lateDailyLimit) setTimeout(() => reject(dailyLimit), options.lateDailyLimit * 1000);
+        if (now !== false) setTimeout(() => resolve(model), now === true ? 0 : now * 1000);
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    };
+    const done = walkModels({ models: MODELS, startAt: options.startAt, open, signal: stop.signal, pause: noPause, onWaiting: () => waiting.push(seconds()) }).then(
+      (r) => ({ model: r.model, fellBackFrom: r.fellBackFrom, error: undefined, at: seconds() }),
+      (error) => ({ model: undefined, fellBackFrom: undefined, error, at: seconds() }),
+    );
+    await vi.advanceTimersByTimeAsync(400_000);
+    return { ...(await done), asked, waiting };
+  }
+
+  it("every model is busy, then one recovers → the reply comes, and the user was told once", async () => {
+    const r = await walk((_, at) => (at < 30 ? busy(503) : true));
+    expect(r).toMatchObject({ model: B, fellBackFrom: A, at: 50, waiting: [0] }); // told as soon as all three said so
+    expect(r.asked.slice(0, 6).map(([m]) => m)).toEqual([A, A, B, B, C, C]); // two tries each
+    expect(r.asked.slice(6)).toEqual([[A, 20], [B, 50]]);
+  });
+
+  it("every model stays busy → 10 requests with longer and longer waits, then the error", async () => {
+    const r = await walk(() => busy(503));
+    expect(r.error).toMatchObject({ status: 503 });
+    expect(r.asked).toHaveLength(10);
+    expect(r.asked.slice(6)).toEqual([[A, 20], [B, 50], [C, 90], [A, 140]]);
+    expect(r.at).toBe(140);
+  });
+
+  it("nobody answers at all → asked again until the time limit", async () => {
+    const r = await walk(() => false, { limit: 285 });
+    expect(r.error).toMatchObject({ name: "TimeoutError" });
+    expect(r.asked).toEqual([[A, 0], [B, 10], [C, 20], [A, 40], [B, 70], [C, 110], [A, 160], [B, 220]]);
+    expect(r).toMatchObject({ at: 285, waiting: [40] });
+  });
+
+  it("an old request may still answer after newer ones were sent", async () => {
+    const r = await walk((model, at) => (model === A && at === 0 ? 100 : false));
+    expect(r).toMatchObject({ model: A, fellBackFrom: undefined, at: 100 });
+  });
+
+  it("after the 10th request, one that is still silent may answer", async () => {
+    const r = await walk((model, at) => (model === A && at === 0 ? 250 : busy(503)));
+    expect(r.asked).toHaveLength(10);
+    expect(r).toMatchObject({ model: A, at: 250 });
+  });
+
+  it("a model whose daily quota is used up is not asked again", async () => {
+    const r = await walk((model, at) => (model === A ? dailyLimit : at < 30 ? busy(503) : true));
+    expect(r.asked.filter(([m]) => m === A)).toHaveLength(1);
+    expect(r.model).toBe(C);
+  });
+
+  it("a model that reports its daily limit twice takes no other model out of the round", async () => {
+    let first = true; // A's first request stays open and fails late, after its second one
+    const r = await walk((model, at) => {
+      if (model === A && first) return (first = false);
+      if (model === A) return dailyLimit;
+      return at < 100 ? busy(503) : true;
+    }, { lateDailyLimit: 45 });
+    expect(r.asked.filter(([, at]) => at > 45).map(([m]) => m)).toEqual([B, C]); // both are still asked
+    expect(r.model).toBe(C);
+  });
+
+  it("every daily quota is used up → the error at once", async () => {
+    const r = await walk(() => dailyLimit);
+    expect(r).toMatchObject({ error: dailyLimit, at: 0, waiting: [] });
+    expect(r.asked).toHaveLength(3);
+  });
+
+  it("the last model answered the step before, and now hangs → the others are its backup (C11)", async () => {
+    const back = await walk((model) => model !== C, { startAt: C });
+    expect(back).toMatchObject({ model: A, fellBackFrom: undefined, asked: [[C, 0], [A, 10]] }); // back to the preferred one
+    const other = await walk((model) => model === B, { startAt: C });
+    expect(other).toMatchObject({ model: B, fellBackFrom: C, asked: [[C, 0], [A, 10], [B, 20]] });
   });
 });

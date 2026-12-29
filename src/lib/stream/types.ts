@@ -18,6 +18,7 @@ export type StreamEvent =
       display: ToolDisplay | null; // the item it changes, if the tool changes one
     }
   | { type: "model-fallback"; from: string; to: string } // from: gemini-3.8-flash to: gemini-3.6-flash
+  | { type: "model-waiting" } // no model answered yet, and they are being asked again (C12)
   | { type: "reconnect-google" }
   | { type: "error"; message: string; retryable: boolean }
   | { type: "done"; messageId: string; status: "complete" | "interrupted" | "awaiting_approval" | "cut_off" }; // cut_off: ended early, but not by Stop; saved as "interrupted"

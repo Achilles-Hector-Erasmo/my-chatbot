@@ -13,7 +13,8 @@ import { safeThinking, type Thinking } from "./models";
 
 // @google/genai client; generateContentStream along the model chain GEMINI_MODELS 
 // A busy model (429/500/503/504) gets one retry, then the next model takes over. A slow one (no first chunk in 10 s)
-// keeps running beside the next model, and the first to answer is used. All before any output.
+// keeps running beside the next model, and the first to answer is used. If none answers, they are asked again.
+// All before any output.
 // Model names come from .env.local (personal AI Studio account, free tier).
 const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
 
@@ -33,6 +34,7 @@ type StreamArgs = {
     tools: FunctionDeclaration[];
     allowCalls: boolean; // false on the last step, so the model has to answer in text
     model?: string; // the model this turn already uses
+    onWaiting?: () => void; // no model answered yet, and they are being asked again
 };
 export type ModelStream = {
     model: string;
@@ -73,12 +75,13 @@ async function start(model: string, { contents, systemInstruction, signal, tools
 }
 
 export async function openModelStream(args: StreamArgs): Promise<ModelStream> {
-    // startAt: a turn that already moved down the chain doesn't go back to the busy models before it.
+    // startAt: the next step asks the model that answered the last one first. The others stay as backup.
     const { model, result, fellBackFrom } = await walkModels({
         models: MODEL_NAMES,
         startAt: args.model,
         open: (m, signal) => start(m, { ...args, signal }), // signal = Stop, or another model answered first
         signal: args.signal,
+        onWaiting: args.onWaiting,
     });
     return { model, fellBackFrom, chunks: result };
 }

@@ -25,7 +25,7 @@ import { loadTools } from "@/lib/mcp/registry";
 import { getUser } from "@/lib/session";
 import { collectText, NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
 
-export const maxDuration = 60;
+export const maxDuration = 300; // the most Vercel's free plan allows (needs Fluid Compute). keepAlive ends the turn before it
 
 const Body = z
   .object({
