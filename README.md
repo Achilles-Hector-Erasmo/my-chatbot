@@ -3,7 +3,7 @@
 A chat app where Google Gemini reads and manages your **Google Calendar, Gmail and Google Tasks**, and posts to approved **Discord** channels, all through **MCP (Model Context Protocol) tools**. Every change goes through an approval step you control.
 
 - Sign in with Google (Better Auth); each user sees only their own chats.
-- A new chat opens with what's overdue, due today and coming up in the next 7 days (tasks and events).
+- A new chat opens with what's overdue, due today and coming up in the next 7 days (tasks and events). Your open tasks still show when Google can't be reached, with their age.
 - Streaming chat with Gemini, saved conversation history (PostgreSQL + Drizzle ORM).
 - A reply keeps running on the server if you reload or close the tab. Come back and it's there, or still being written.
 - Tool results show as cards (events, emails, tasks, drafts, Discord posts).
@@ -23,10 +23,12 @@ Next.js server ── /api/chat ──► Gemini (function calling)
    │                 └─► our MCP server /api/mcp ──► Google Tasks API (user's token)
    │                                             └─► Discord REST API (bot token, channel allowlist)
    ▼
-PostgreSQL (Neon) via Drizzle: users, sessions, conversations, messages, tool calls (audit log)
+PostgreSQL (Neon) via Drizzle: users, sessions, conversations, messages, tool calls (audit log), copy of open tasks
 ```
 
 The home screen's Today panel (`src/components/today/TodayPanel.tsx`) reads Google Tasks and Google Calendar directly from the server, without Gemini or MCP, so it still loads when Gemini is down.
+
+The panel shows a saved copy of your open tasks first, then replaces it with Google's list and saves that list (`src/lib/today/sync.ts`). Google stays the source of truth: only this sync writes the copy.
 
 | Tool | Server | Risk |
 |---|---|---|
@@ -107,7 +109,7 @@ Without these two variables the app still works; Gemini simply never sees `disco
 npm run db:migrate
 ```
 
-This applies the SQL files in `drizzle/` to the database in `DATABASE_URL_UNPOOLED` (Better Auth tables, plus `conversation`, `message` and `tool_call`).
+This applies the SQL files in `drizzle/` to the database in `DATABASE_URL_UNPOOLED` (Better Auth tables, plus `conversation`, `message`, `tool_call`, `task` and `task_sync`).
 
 After changing `src/lib/db/schema.ts`, generate a new migration and apply it:
 
@@ -162,7 +164,7 @@ All variables are validated with Zod at startup (`src/lib/env.ts`); the server r
 | `npm run lint` | ESLint |
 | `npm run db:generate` / `db:migrate` / `db:studio` | Drizzle Kit |
 
-Tests cover the risk policy, approval bookkeeping, tool-result display (including untrusted output), chat history conversion, date formatting, replies that outlive the page (heartbeat, Stop, polling), the Today panel's grouping, the Google Calendar reader, and our MCP server's Tasks and Discord tools (with a fake `fetch`).
+Tests cover the risk policy, approval bookkeeping, tool-result display (including untrusted output), chat history conversion, date formatting, replies that outlive the page (heartbeat, Stop, polling), the Today panel's grouping and saved tasks, the Google Calendar and Tasks readers, and our MCP server's Tasks and Discord tools (with a fake `fetch`).
 
 ## Security
 
@@ -174,6 +176,17 @@ Tests cover the risk policy, approval bookkeeping, tool-result display (includin
 - **Prompt injection**: the system prompt marks tool output (emails, events) as untrusted data; result links are shown only if they are `https://`.
 - **Inputs validated with Zod** on every route and tool.
 
+## What is stored
+
+| Data | Stored in PostgreSQL |
+|---|---|
+| Your account | Name, email, picture, sessions (with IP address and browser), Google's access and refresh tokens (encrypted), and Google's ID token (not encrypted; it holds your name, email and picture) |
+| Chats | Messages, and each tool call with its input and its result card. A reply's tool results are kept too, so they can include events, emails and tasks that Gemini read |
+| Google Tasks | For each **open** task of the main list: Google's id, the title and the due date, plus when they were last read. Not the notes. A completed or deleted task is removed the next time the home screen loads |
+| Google Calendar and Gmail | No copy of their own, only what is part of a chat |
+
+Deleting a chat deletes its messages and tool calls. Deleting a user deletes everything above.
+
 ## Error handling
 
 | Situation | What happens |
@@ -181,8 +194,11 @@ Tests cover the risk policy, approval bookkeeping, tool-result display (includin
 | Gemini busy (429/500/503/504) or slow (no first chunk in 10 s) | Busy: retries once, then asks the next model in `GEMINI_MODELS`. Slow: starts the next model beside it, uses the first to answer and cancels the others. Shows a notice if a backup model answered |
 | No Gemini model answers | "Gemini is busy. Still trying…": all are asked again after 20, 30, 40… s, up to 10 requests per step. Then an error says why (busy, no answer in time, or today's free requests are used up), with Retry |
 | Google sign-in expired or missing | "Reconnect Google" banner; chat still works without tools |
-| Home screen: no Google access | "Connect Google to see your tasks and events"; chat still works |
-| Home screen: Tasks or Calendar fails | "Couldn't load your tasks (or events) right now."; the other list still shows |
+| Home screen: Google Tasks fails or takes longer than 15 s | The saved tasks, with "Couldn't reach Google. Saved 2 hours ago." |
+| Home screen: Google access has expired or was removed | The saved tasks, with "Saved 3 days ago. Sign in again to update." Events: "Sign in again to see your events." |
+| Home screen: the same, but no tasks were ever saved | "Couldn't load your tasks right now.", or "Connect Google to see your tasks and events"; chat still works |
+| Home screen: Calendar fails | "Couldn't load your events right now."; the tasks still show |
+| Home screen: the tasks can't be saved, or the copy can't be read | The page works without the copy; the server logs the error without the task titles |
 | One MCP server down | Its tools are skipped; the others keep working |
 | Tool fails | The card shows the error; Gemini is told and explains |
 | Stop button | The server ends the reply within about a second and saves it as "(stopped)" |
@@ -210,7 +226,7 @@ src/lib/ai/                   Gemini client, agent loop, heartbeat (keep-alive),
 src/lib/mcp/                  MCP client, tool allowlist, risk policy, result cards
 src/lib/db/                   Drizzle schema, queries
 src/lib/google/               Google Tasks and Calendar REST calls
-src/lib/today/                Grouping for the Today panel (overdue, today, next 7 days)
+src/lib/today/                Today panel: grouping (overdue, today, next 7 days), comparing the saved tasks with Google's
 src/components/today/         Today panel on the home screen
 src/components/chat/          Chat UI, approval card, mode picker, result cards
 drizzle/                      SQL migrations
@@ -223,6 +239,7 @@ docs/                         Phase 0 spike notes, MCP tool snapshot
 - On the Gemini free tier, overloaded models can delay a reply by minutes, and the daily limit can stop the chat until the reset.
 - A reply can take at most 285 s, tools included. Closing the tab doesn't cancel it, so in Allow all its tools keep running; press Stop to end it.
 - Gmail is drafts only: no email can be sent or deleted from the chat.
+- The saved tasks are only as new as your last visit to the home screen, and only the main task list is copied.
 - A deleted task can't be restored from the chat. Tasks can't be moved between lists, and a due date can be changed but not removed.
 
 ## Troubleshooting
