@@ -1,5 +1,5 @@
 # Plan: M2 Edit messages, with branches (`<1/2>`)
-Branch `feat/edit-messages`. **Needs a migration (ask first).** No ask-first files. Written 2026-12-29.
+Branch `feat/edit-messages`. **Needs a migration (ask first).** No ask-first files. Written 2026-12-29, updated the same day with the decisions. What was built is in the roadmap card.
 
 ## What the user gets
 - An edit button on each of their own messages. It turns the message into a text box with **Send** and **Cancel**.
