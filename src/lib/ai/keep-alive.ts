@@ -3,7 +3,7 @@
 export type Beat = "ok" | "stop" | "gone"; // stop: the user pressed Stop. gone: the chat was deleted
 
 const EVERY_MS = 1_000; // so Stop takes about a second
-const LIMIT_MS = 55_000; // Vercel ends the function at 60 s (maxDuration); the rest is for saving the turn
+const LIMIT_MS = 285_000; // Vercel ends the function at 300 s (maxDuration); the rest is for saving the turn
 
 type Args = { beat: () => Promise<Beat>; startedAt: number }; // startedAt: when the request came in (Date.now())
 

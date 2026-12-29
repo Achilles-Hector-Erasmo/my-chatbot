@@ -6,6 +6,7 @@ import {
   CUT_OFF_NO_RETRY,
   cutOffText,
   endWithoutDone,
+  errorText,
   isAction,
   outcomeText,
   statusText,
@@ -54,6 +55,13 @@ describe("cutOffText", () => {
   });
 });
 
+describe("errorText", () => {
+  it("adds the warning only when an action started", () => {
+    expect(errorText("Gemini is busy.", false)).toBe("Gemini is busy.");
+    expect(errorText("Gemini is busy.", true)).toBe("Gemini is busy. Some actions may already have run. Check them before retrying.");
+  });
+});
+
 describe("statusText", () => {
   it("names each phase", () => {
     expect(statusText({ kind: "sending" }, false)).toBe("Sending…");
@@ -66,6 +74,11 @@ describe("statusText", () => {
   it("adds 'still working' when a phase takes over 10 s", () => {
     expect(statusText({ kind: "thinking" }, true)).toBe("Thinking… Still working, hang on.");
     expect(statusText({ kind: "running", label: "Tasks" }, true)).toBe("Running: Tasks… Still working, hang on.");
+  });
+
+  it("says that Gemini is busy, without a second 'still working'", () => {
+    expect(statusText({ kind: "waiting" }, false)).toBe("Gemini is busy. Still trying…");
+    expect(statusText({ kind: "waiting" }, true)).toBe("Gemini is busy. Still trying…");
   });
 
   it("never says 'still working' while text is arriving", () => {

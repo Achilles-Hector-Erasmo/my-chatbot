@@ -24,9 +24,9 @@ describe("keepAlive", () => {
     turn.end();
   });
 
-  it("ends the turn 55 s after the request came in", async () => {
+  it("ends the turn 285 s after the request came in", async () => {
     const turn = start(async () => "ok", Date.now() - 5_000); // 5 s already went by
-    await vi.advanceTimersByTimeAsync(49_999);
+    await vi.advanceTimersByTimeAsync(279_999);
     expect(turn.signal.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(hitTimeLimit(turn.signal)).toBe(true);

@@ -263,3 +263,52 @@ describe("runAgentLoop and the item on the card", () => {
     expect(record).toMatchObject({ status: "failed", display: milk });
   });
 });
+
+describe("runAgentLoop without an answer from Gemini", () => {
+  const failsWith = (e: unknown) => vi.mocked(openModelStream).mockRejectedValueOnce(e);
+  const status = (code: number, message = "x") => Object.assign(new Error(message), { status: code });
+  const ask = async () => "ask" as const;
+
+  it("tells the browser that the models are being asked again", async () => {
+    vi.mocked(openModelStream).mockImplementationOnce(async ({ onWaiting }) => {
+      onWaiting?.();
+      return { model: "fake", chunks: chunks([{ text: "Hi" }]) } as never;
+    });
+    const { events, result } = await runLoop([], ask);
+    expect(events.map((e) => e.type)).toEqual(["model-waiting", "text-delta"]);
+    expect(result.status).toBe("complete");
+  });
+
+  it.each([
+    ["busy", status(503), /busy right now/],
+    ["out of today's quota", status(429, "GenerateRequestsPerDay"), /used up/],
+    ["refused", status(400), /request failed/],
+  ])("says why: %s", async (_name, error, message) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    failsWith(error);
+    expect((await runLoop([], ask)).result.error).toEqual({ message: expect.stringMatching(message), retryable: true });
+  });
+
+  it("says Gemini was overloaded when the time limit ends the wait, but not when Stop does", async () => {
+    failsWith(new Error("aborted"));
+    const limit = await runLoop([], ask, AbortSignal.abort(new DOMException("limit", "TimeoutError")));
+    expect(limit.result.error?.message).toMatch(/overloaded/);
+    failsWith(new Error("aborted"));
+    expect((await runLoop([], ask, AbortSignal.abort())).result.error).toBeUndefined();
+  });
+
+  it("says nothing about Gemini when the time limit cuts an answer that had begun", async () => {
+    const limit = new AbortController();
+    vi.mocked(openModelStream).mockResolvedValueOnce({
+      model: "fake",
+      chunks: (async function* () {
+        yield { candidates: [{ content: { parts: [{ text: "Hel" }] } }] };
+        limit.abort(new DOMException("limit", "TimeoutError"));
+        throw new Error("aborted");
+      })(),
+    } as never);
+    const { result } = await runLoop([], ask, limit.signal);
+    expect(result).toMatchObject({ status: "interrupted", text: "Hel" });
+    expect(result.error).toBeUndefined();
+  });
+});
