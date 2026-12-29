@@ -1,10 +1,11 @@
 "use client";
-// One conversation's client state: POST a request, apply its NDJSON events, Stop = abort the fetch.
+// One conversation's client state: POST a request, apply its NDJSON events. Stop asks the server (stop.ts) and the stream then ends by itself.
 // Two requests stream into a message: /api/chat (a new reply) and /api/tool-calls/[id] (a paused reply continues).
 // Phase 4: the approval-mode picker sits bottom-left inside the message box. A new chat sends its mode with the first message.
 // A failed reply shows an ErrorCard; its Retry resends the same text without adding a second user bubble.
+// A reply that runs on the server without a stream here (page reloaded, connection dropped) is polled instead (poll.ts, M1).
 // While streaming, the reply shows its phase (Sending → Thinking → Running: tool → Writing); one sr-only region reads it.
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ApprovalMode } from "@/lib/mcp/policy";
 import { readEvents } from "@/lib/stream/parse";
@@ -16,7 +17,9 @@ import { toolLabel } from "./labels";
 import { notifyConversationsChanged } from "./ConversationLinks";
 import { MessageList, type ChatMessage } from "./MessageList";
 import { ModePicker } from "./ModePicker";
-import { cutOffText, endWithoutDone, isAction, outcomeText, statusText, STILL_WORKING_MS, type Phase } from "./status";
+import { pollReply } from "./poll";
+import { cutOffText, endWithoutDone, isAction, outcomeText, RUNNING_ELSEWHERE, statusText, STILL_WORKING_MS, type Phase } from "./status";
+import { stopControl } from "./stop";
 import type { ToolItem } from "./ToolCard";
 
 type Props = {
@@ -26,13 +29,17 @@ type Props = {
   emptyState?: ReactNode; // shown until the first message: the Today panel, rendered on the server
 };
 
-// The server skips approvals nobody decided on once a new message is sent (expirePendingToolCalls). Show the same.
+const STOP_FAILED = "Couldn't stop the reply. Please try again.";
+
+// The server skips approvals nobody decided on once a new message is sent (startTurn). Show the same.
 const skipPending = (msg: ChatMessage): ChatMessage => ({
   ...msg,
   tools: msg.tools?.map((t) =>
     t.status === "pending_approval" ? { ...t, status: "failed", error: "Skipped: a new message was sent." } : t,
   ),
 });
+
+const isEmptyCutOff = (msg?: ChatMessage) => msg?.status === "cut_off" && !msg.content && !msg.tools?.length;
 
 export function ChatView({ conversationId, initialMessages, initialMode = "ask", emptyState }: Props) {
   const router = useRouter();
@@ -44,11 +51,49 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
   const [convoId, setConvoId] = useState(conversationId);
   const [mode, setMode] = useState(initialMode);
   const [savingMode, setSavingMode] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const stopRef = useRef<(() => void) | null>(null); // what the Stop button does right now
   const [active, setActive] = useState<{ id: string; phase: Phase } | null>(null); // the reply being streamed
   const [slow, setSlow] = useState(false); // no new phase for 10 s
   const [outcome, setOutcome] = useState(""); // screen readers: how the last reply ended
+  const [stoppingId, setStoppingId] = useState<string | null>(null); // Stop was pressed for a polled reply
   const slowTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  // The last reply still runs on the server, but this page isn't the one streaming it: follow it until it ends.
+  const last = messages.at(-1);
+  const polledId = !streaming && last?.status === "streaming" ? last.id : null;
+  const question = messages.findLast((m) => m.role === "user")?.content; // what a Retry sends again
+  useEffect(() => {
+    if (!polledId) return;
+    return pollReply(polledId, (reply) => {
+      setMessages((m) =>
+        m.map((msg) => {
+          if (msg.id !== polledId) return msg;
+          if (!reply) return { ...msg, status: "cut_off" };
+          if (reply.status !== "streaming") return reply;
+          // New tool calls are saved when the turn ends or pauses. Until then, keep the cards this page already shows.
+          const saved = reply.tools ?? [];
+          const unsaved = (msg.tools ?? []).filter((t) => !saved.some((s) => s.id === t.id));
+          return { ...reply, tools: [...saved, ...unsaved] };
+        }),
+      );
+      if (!reply || reply.status === "streaming") return;
+      setOutcome(outcomeText(reply.status));
+      // Which tools ran may be unknown here, so always say to check.
+      if (reply.status === "cut_off") setFailure({ message: cutOffText(true, true), retryText: question });
+      notifyConversationsChanged();
+    });
+  }, [polledId, question]);
+
+  function stopPolled(id: string) {
+    setNotice(null);
+    setStoppingId(id);
+    const stop = stopControl(() => {
+      setStoppingId(null);
+      setNotice(STOP_FAILED);
+    });
+    stop.known(id);
+    stop.press(); // the next poll shows how the reply ended
+  }
 
   /** Moves the streamed reply to a new phase (null = done) and restarts the 10 s "still working" timer. */
   function enter(id: string, phase: Phase | null) {
@@ -61,8 +106,15 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
   /** POSTs to url and applies the streamed events to one assistant message: targetId.
    *  retryText: the message to resend if this fails (only /api/chat; an approval can't be decided twice). */
   async function stream(url: string, body: Record<string, unknown>, targetId: string, retryText?: string) {
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const stop = stopControl(() => {
+      if (settled) return; // the reply ended meanwhile
+      setNotice(STOP_FAILED);
+      to({ kind: "thinking" }); // the next text sets it back to "Writing…"
+    });
+    stopRef.current = () => {
+      enter(targetId, { kind: "stopping" });
+      stop.press();
+    };
     setNotice(null);
     setFailure(null);
     setModelNote(null);
@@ -70,10 +122,12 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     setStreaming(true);
     enter(targetId, { kind: "sending" });
     let settled = false;
+    let replyId: string | undefined; // the reply's id in the database
     let started = false; // the server answered and the stream began: ending without "done" now means cut off
     let actionStarted = false; // a tool that changes something began: a Retry could do it twice
     let writing = false; // text-delta arrives per chunk: only the first one changes the phase
     const to = (phase: Phase) => {
+      if (stop.pressed) return; // keep showing "Stopping…"
       writing = phase.kind === "writing";
       enter(targetId, phase);
     };
@@ -84,14 +138,14 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     const updateTool = (id: string, patch: Partial<ToolItem>) =>
       update((t) => ({ ...t, tools: t.tools?.map((tool) => (tool.id === id ? { ...tool, ...patch } : tool)) }));
 
-    // Finish the message, or remove it if nothing ever arrived. Tools still running were stopped (Stop) or cut off.
+    // Finish the message, or remove it if the server never began a reply. Tools still running were stopped (Stop) or cut off.
     const settle = (patch: Partial<ChatMessage>) => {
       settled = true;
-      const unfinished = endWithoutDone(started, controller.signal.aborted).toolError;
+      const unfinished = endWithoutDone(started, stop.pressed).toolError;
       setMessages((m) =>
         m.flatMap((msg) => {
           if (msg.id !== targetId) return [msg];
-          if (!msg.content && !msg.tools?.length) return [];
+          if (!started && !msg.content && !msg.tools?.length) return [];
           const tools = msg.tools?.map((t) => (t.status === "running" ? { ...t, status: "failed" as const, error: unfinished } : t));
           return [{ ...msg, ...patch, tools }];
         }),
@@ -102,7 +156,6 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
       const res = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        signal: controller.signal,
         body: JSON.stringify({ ...body, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
       });
       if (res.status === 401) {
@@ -119,6 +172,10 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
 
       for await (const event of readEvents(res)) {
         switch (event.type) {
+          case "start":
+            replyId = event.messageId;
+            stop.known(replyId);
+            break;
           case "conversation":
             setConvoId(event.id);
             // URL updates without a reload (skipped if the user already moved to another page)
@@ -174,24 +231,29 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
           case "done":
             settle({ id: event.messageId, status: event.status });
             setOutcome(outcomeText(event.status));
+            // Keep the server's own "error" message if one arrived.
+            if (event.status === "cut_off") setFailure((f) => f ?? { message: cutOffText(!!retryText, actionStarted), retryText });
             break;
         }
       }
     } catch (e) {
       // Before the stream began, show the request's own error. Mid-stream, the browser's message ("network error")
       // says little: finally shows the cut-off text instead.
-      if (!controller.signal.aborted && !started) setFailure({ message: e instanceof Error ? e.message : "Something went wrong.", retryText });
+      if (!stop.pressed && !started) setFailure({ message: e instanceof Error ? e.message : "Something went wrong.", retryText });
     } finally {
-      if (!settled) {
+      if (!settled && replyId) {
+        // The connection dropped, but the reply runs on: poll it from here. If the server died, polling finds that out.
+        update((t) => ({ ...t, id: replyId!, status: "streaming" }));
+      } else if (!settled) {
         // No "done" and nobody pressed Stop: the server hit its time limit or the connection dropped.
-        const end = endWithoutDone(started, controller.signal.aborted);
+        const end = endWithoutDone(started, stop.pressed);
         settle({ status: end.status });
         // Keep the server's own "error" message if one arrived; otherwise say it was cut off.
         if (end.status === "cut_off") setFailure((f) => f ?? { message: cutOffText(!!retryText, actionStarted), retryText });
       }
       enter(targetId, null);
       setStreaming(false);
-      abortRef.current = null;
+      stopRef.current = null;
       notifyConversationsChanged(); // newest conversation moves to the top of the sidebar
     }
   }
@@ -199,7 +261,8 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
   function send(text: string, retry = false) {
     const draftId = `draft-${Date.now()}`;
     setMessages((m): ChatMessage[] => [
-      ...m.map(skipPending),
+      // Retry: an empty reply is replaced, here and in the database (startTurn).
+      ...(retry && isEmptyCutOff(m.at(-1)) ? m.slice(0, -1) : m).map(skipPending),
       // On Retry the failed message is still the last bubble: don't show it twice (the server skips it the same way).
       // A cut-off reply stays visible (its tools may have run), so look past it. The server may have saved part of it
       // (a dropped connection) or nothing (the time limit); in the first case a reload can show the question twice.
@@ -240,16 +303,20 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
   }
 
   const retryText = failure?.retryText;
-  const status = active ? statusText(active.phase, slow) : "";
+  const stoppingPolled = polledId !== null && stoppingId === polledId;
+  const polledStatus = stoppingPolled ? statusText({ kind: "stopping" }, false) : RUNNING_ELSEWHERE;
+  const status = active ? statusText(active.phase, slow) : polledId ? polledStatus : "";
+  const activeId = active?.id ?? polledId;
+  const busy = streaming || polledId !== null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <MessageList
         messages={messages}
-        busy={streaming}
+        busy={busy}
         onDecide={decide}
         onSuggest={send}
         emptyState={emptyState}
-        active={active ? { id: active.id, status } : undefined}
+        active={activeId ? { id: activeId, status } : undefined}
       />
       {/* The one live region: screen readers hear the status, not every streamed word. */}
       <p role="status" className="sr-only">
@@ -272,9 +339,10 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
         )}
       </div>
       <Composer
-        streaming={streaming}
+        streaming={busy}
         onSend={send}
-        onStop={() => abortRef.current?.abort()}
+        stopping={active?.phase.kind === "stopping" || stoppingPolled}
+        onStop={() => (polledId ? stopPolled(polledId) : stopRef.current?.())}
         // A new chat has no id until the server answers, so a mode picked in between couldn't be saved.
         leading={<ModePicker mode={mode} disabled={savingMode || (streaming && !convoId)} onChange={changeMode} />}
       />

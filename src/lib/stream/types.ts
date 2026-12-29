@@ -2,6 +2,7 @@
 // Shared by server (encode.ts) and client (parse.ts), so keep it free of server-only imports.
 
 export type StreamEvent =
+  | { type: "start"; messageId: string } // always first: Stop needs the id
   | { type: "conversation"; id: string; title: string }
   | { type: "text-delta"; messageId: string; delta: string }
   | { type: "tool-start"; toolCallId: string; tool: string; input: unknown }
@@ -19,7 +20,7 @@ export type StreamEvent =
   | { type: "model-fallback"; from: string; to: string } // from: gemini-3.8-flash to: gemini-3.6-flash
   | { type: "reconnect-google" }
   | { type: "error"; message: string; retryable: boolean }
-  | { type: "done"; messageId: string; status: "complete" | "interrupted" | "awaiting_approval" };
+  | { type: "done"; messageId: string; status: "complete" | "interrupted" | "awaiting_approval" | "cut_off" }; // cut_off: ended early, but not by Stop; saved as "interrupted"
 
 export type ToolDisplay =
   | {
