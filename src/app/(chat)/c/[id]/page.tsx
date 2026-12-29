@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { ChatView } from "@/components/chat/ChatView";
 import { toChatMessage } from "@/components/chat/saved";
+import { activeLine } from "@/lib/branches";
 import { getConversation, listMessages, listToolCalls } from "@/lib/db/queries";
 import { requireUser } from "@/lib/session";
 
@@ -29,7 +30,7 @@ async function Conversation({ params }: { params: PageProps<"/c/[id]">["params"]
       key={convo.id}
       conversationId={convo.id}
       initialMode={convo.approvalMode}
-      initialMessages={rows.map((r) => toChatMessage(r, calls))}
+      initialMessages={activeLine(rows, convo.activeLeafId).map((r) => toChatMessage(r, calls))}
     />
   );
 }

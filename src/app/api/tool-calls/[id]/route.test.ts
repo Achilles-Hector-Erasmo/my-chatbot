@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { executeTool, runAgentLoop } from "@/lib/ai/agent-loop";
 import { pendingResponse } from "@/lib/ai/pending";
-import { claimToolCall, finishTurn, getConversation, interruptTurn, pauseTurn, renewTurn, resumeTurn, settleToolCall } from "@/lib/db/queries";
+import { claimToolCall, finishTurn, getConversation, interruptTurn, listMessages, pauseTurn, renewTurn, resumeTurn, settleToolCall } from "@/lib/db/queries";
 import { POST } from "./route";
 
 // What this route hands to the agent loop. The loop, the database, Google and MCP are fakes: nothing leaves this machine.
@@ -19,14 +19,14 @@ vi.mock("@/lib/db/queries", () => ({
   pauseTurn: vi.fn(async () => {}),
   renewTurn: vi.fn(async () => "ok"),
   resumeTurn: vi.fn(),
-  listMessages: vi.fn(async () => [{ id: "m1", role: "assistant", content: "", parts: [], status: "awaiting_approval" }]),
+  listMessages: vi.fn(async () => [{ id: "m1", parentId: null, role: "assistant", content: "", parts: [], status: "awaiting_approval" }]),
   finishTurn: vi.fn(async () => true),
   settleToolCall: vi.fn(),
   touchConversation: vi.fn(),
 }));
 
 const CALL = "22222222-2222-4222-8222-222222222222";
-const chat = (approvalMode: string) => ({ id: "chat1", title: "Test", approvalMode }) as never;
+const chat = (approvalMode: string) => ({ id: "chat1", title: "Test", approvalMode, activeLeafId: "m1" }) as never;
 
 function post(signal?: AbortSignal) {
   const request = new Request(`http://localhost/api/tool-calls/${CALL}`, { method: "POST", body: JSON.stringify({ decision: "approve" }), signal });
@@ -54,6 +54,32 @@ describe("POST /api/tool-calls/[id] and the approval mode", () => {
     vi.mocked(getConversation).mockResolvedValue(null as never);
     expect(await getMode()).toBe("ask");
     expect(getConversation).toHaveBeenLastCalledWith("u1", "chat1"); // only the user's own chat
+  });
+});
+
+describe("POST /api/tool-calls/[id] and the history for Gemini", () => {
+  const row = (id: string, parentId: string | null, role = "user") => ({ id, parentId, role, content: id, parts: null });
+  const history = async () => {
+    await approve();
+    return vi.mocked(runAgentLoop).mock.calls[0][0].contents.map((c) => c.parts?.[0].text);
+  };
+
+  it("holds only the version the approval is in, also when another one is on screen", async () => {
+    vi.mocked(getConversation).mockResolvedValue({ ...(chat("ask") as object), activeLeafId: "a2b" } as never);
+    vi.mocked(listMessages).mockResolvedValueOnce([
+      row("q1", null), row("a1", "q1", "assistant"),
+      row("q2", "a1"), row("m1", "q2", "assistant"),
+      row("q2b", "a1"), row("a2b", "q2b", "assistant"),
+    ] as never);
+    expect(await history()).toEqual(["q1", "a1", "q2"]);
+  });
+
+  it("holds every earlier message in a chat from before M2", async () => {
+    vi.mocked(getConversation).mockResolvedValue({ ...(chat("ask") as object), activeLeafId: null } as never);
+    vi.mocked(listMessages).mockResolvedValueOnce([
+      row("q1", null), row("a1", null, "assistant"), row("q2", null), row("m1", null, "assistant"),
+    ] as never);
+    expect(await history()).toEqual(["q1", "a1", "q2"]);
   });
 });
 

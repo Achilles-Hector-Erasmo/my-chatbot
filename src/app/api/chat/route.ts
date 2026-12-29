@@ -1,6 +1,7 @@
-// POST /api/chat  { conversationId?, text, timeZone? } → NDJSON stream of StreamEvent. Plan §5.1, §5.3. Phase 3.
+// POST /api/chat  { conversationId?, parentId?, text, timeZone? } → NDJSON stream of StreamEvent. Plan §5.1, §5.3. Phase 3.
 // Phase 4: the turn may pause for an approval; /api/tool-calls/[id] continues it.
 // approvalMode (+ confirmAllowAll) is used only when this message starts a new chat; later changes go through PATCH.
+// parentId: the message this one follows, so an edited question starts a second version (M2). Left out: the version on screen.
 // retry: the Retry button resends a message whose reply failed; the message is then not saved twice.
 // The reply is in the database from the start (status "streaming"), so it always has a status, however it ends (M1).
 // The turn doesn't depend on the browser: closing the tab ends nothing. Stop, a deleted chat and the time limit do (keepAlive).
@@ -27,9 +28,15 @@ import { collectText, NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
 
 export const maxDuration = 300; // the most Vercel's free plan allows (needs Fluid Compute). keepAlive ends the turn before it
 
+const REFUSED = {
+  running: "A reply is still running. Wait or press Stop.",
+  gone: "This chat has changed. Reload the page.",
+};
+
 const Body = z
   .object({
     conversationId: z.uuid().optional(),
+    parentId: z.uuid().nullable().optional(), // null: a new version of the first message. A new chat ignores it
     text: z.string().trim().min(1).max(4000),
     timeZone: z.string().max(64).optional(),
     approvalMode: z.enum(approvalMode.enumValues).optional(),
@@ -45,7 +52,7 @@ export async function POST(request: Request) {
 
   const parsed = Body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: z.prettifyError(parsed.error) }, { status: 400 });
-  const { conversationId, text, timeZone, approvalMode: mode, retry } = parsed.data;
+  const { conversationId, parentId, text, timeZone, approvalMode: mode, retry } = parsed.data;
 
   // An existing conversation must belong to this user; otherwise it "doesn't exist" (FR-3).
   const existing = conversationId ? await getConversation(user.id, conversationId) : null;
@@ -54,9 +61,9 @@ export async function POST(request: Request) {
   const googleToken = await getGoogleToken(user.id); // before anything is saved: if this fails, nothing is left behind
   const assistantId = crypto.randomUUID();
   const { convo, history } = existing
-    ? { convo: existing, history: await startTurn({ conversationId: existing.id, text, assistantId, retry }) }
+    ? { convo: existing, history: await startTurn({ conversationId: existing.id, text, assistantId, parentId, retry }) }
     : await startChat({ userId: user.id, text, assistantId, approvalMode: mode });
-  if (!history) return Response.json({ error: "A reply is still running. Wait or press Stop." }, { status: 409 });
+  if (typeof history === "string") return Response.json({ error: REFUSED[history] }, { status: 409 });
   const { id, title } = convo;
 
   const body = ndjsonStream(async (write) => {

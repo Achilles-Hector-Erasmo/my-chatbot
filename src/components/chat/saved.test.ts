@@ -4,7 +4,7 @@ import { savedStatus, toChatMessage, type MessageRow, type ToolCallRow } from ".
 import { CUT_OFF, CUT_OFF_ACTED, NO_ANSWER } from "./status";
 
 const reply: MessageRow = {
-  id: "m1", role: "assistant", content: "Hel", parts: null, status: "streaming", model: "fake", heartbeatAt: new Date(), alive: true, stopRequested: false,
+  id: "m1", parentId: "q1", role: "assistant", content: "Hel", parts: null, status: "streaming", model: "fake", heartbeatAt: new Date(), alive: true, stopRequested: false,
 };
 
 describe("savedStatus", () => {

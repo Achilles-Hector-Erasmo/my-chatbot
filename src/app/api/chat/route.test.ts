@@ -24,10 +24,11 @@ vi.mock("@/lib/db/queries", () => ({
 }));
 
 const CHAT = "11111111-1111-4111-8111-111111111111";
+const PARENT = "33333333-3333-4333-8333-333333333333";
 const chat = (approvalMode: string) => ({ id: CHAT, title: "Test", approvalMode }) as never;
 
-function post(signal?: AbortSignal) {
-  const body = JSON.stringify({ conversationId: CHAT, text: "Hi" });
+function post(signal?: AbortSignal, extra = {}) {
+  const body = JSON.stringify({ conversationId: CHAT, text: "Hi", ...extra });
   return POST(new Request("http://localhost/api/chat", { method: "POST", body, signal }));
 }
 /** Sends one message to an existing chat and reads the whole reply stream. */
@@ -68,11 +69,28 @@ describe("POST /api/chat and the saved reply", () => {
   });
 
   it("refuses a message while a reply is still running", async () => {
-    vi.mocked(startTurn).mockResolvedValue(null);
+    vi.mocked(startTurn).mockResolvedValue("running");
     const res = await post();
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "A reply is still running. Wait or press Stop." });
     expect(runAgentLoop).not.toHaveBeenCalled();
+  });
+
+  it("refuses a message that follows one that isn't in this chat any more", async () => {
+    vi.mocked(startTurn).mockResolvedValue("gone");
+    const res = await post(undefined, { parentId: PARENT });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "This chat has changed. Reload the page." });
+    expect(runAgentLoop).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the message it follows", { parentId: PARENT }, PARENT],
+    ["null for a new first message", { parentId: null }, null],
+    ["nothing from a page that doesn't say", {}, undefined],
+  ])("passes on %s", async (_name, extra, parentId) => {
+    await (await post(undefined, extra)).text();
+    expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ conversationId: CHAT, parentId }));
   });
 
   it("saves an empty reply as interrupted, never as complete", async () => {
