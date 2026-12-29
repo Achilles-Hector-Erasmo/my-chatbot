@@ -1,5 +1,5 @@
 # Roadmap and status
-Last updated: 2026-12-28. Update this file in the same PR as the change it describes.
+Last updated: 2026-12-29. Update this file in the same PR as the change it describes.
 Detailed plans for the next batches (files, commits, checks, decisions): `docs/plans/`. Read the card's plan before starting it.
 
 ## Where things stand
@@ -14,10 +14,11 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | 2 | C6 Rename chats | **Done** (PR #21) | `feat/rename-chats` | No | No |
 | 3 | S2 Today/Upcoming home screen | **Done** (PR #22) | `feat/today-screen` | No | No |
 | 4 | S3 AI edits tasks and events | **Done** (PR #23) | `feat/edit-tools` | No | Yes: `policy.ts` |
-| 5 | M1 Reply survives closing the tab | In progress | `feat/background-replies` | Yes | Maybe |
+| 5 | M1 Reply survives closing the tab | In review (PR) | `feat/background-replies` | Yes | No |
 | 6 | S1 Own task data | Planned | | Yes | No |
 | 7 | M2 Edit messages, with branches | Planned | | Yes | No |
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
+| – | C10 Answers when Gemini is slow to start | **Next**, before M1 is merged | `fix/slow-models` | No | No |
 | – | C9 Retry keeps the same chat (bug) | To do, separate session | `fix/retry-same-chat` | No expected | No |
 | – | Push reminders (daily digest) | **Shelved** | | Yes | No |
 
@@ -28,9 +29,9 @@ Why this order: the smallest and safest first, the most visible value for studen
 ### C8 Clear tool errors and cut-off replies (batch 1)
 - Done in four commits: `src/lib/mcp/tool-errors.ts` replaces "Unknown tool" with the real reason (no Google connection, not allowed, not loaded, timed out). A call left `running` shows "⚠ cut off before it finished. Check whether it ran." A stream that ends without "done", when nobody pressed Stop, shows "(cut off)" with Retry.
 - Not touched: `claimToolCall`, `settleToolCall`, `policy.ts`, the schema.
-- Decided (2026-12-22): after a cut-off, Retry stays, but if a tool that changes something had started, the card says "Some actions may already have run. Check them before retrying." Retrying could otherwise repeat it, because a cut-off turn isn't saved and Gemini doesn't see the call.
+- Decided (2026-12-22): after a cut-off, Retry stays, but if a tool that changes something had started, the card says "Some actions may already have run. Check them before retrying." Retrying could otherwise repeat it, because a cut-off turn wasn't saved and Gemini didn't see the call (since M1, only after a crash).
 - Decided: a cut-off approval stream has no Retry (an approval can't be decided twice), so it says "Reload to see what was saved."
-- Accepted: on page load a call saved as `running` shows as cut off, also during the ~45 s an approved call is still running in another tab. The words stay true; a precise fix needs an approval timestamp column.
+- Fixed by M1: on page load, an approved call that is still running shows as running, not as cut off.
 - The end-of-stream rules live in `status.ts` (`endWithoutDone`, `cutOffText`, `isAction`) and the saved-row mapping in `labels.ts` (`savedToolState`), with tests.
 - Later: "not available right now. Try again in a minute." is also shown when Discord isn't set up, where waiting won't help.
 - Later: C8b shows tool cards and text in the order they happened (render from `message.parts`). C8c adds Gemini thought summaries (`includeThoughts`), collapsed and never saved as the reply.
@@ -72,27 +73,37 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Later: the card doesn't say when guests will not be told (`notificationLevel: "NONE"`). It is under "Exact details".
 - Plan: docs/plans/s3-edit-tools.md
 
-### M1 Reply survives closing the tab
-- Measured (2026-12-28, `npm run dev`): alt-tab, minimizing and switching from an existing chat keep streaming. A reload, closing the tab or **New chat** cuts the reply off. If no text had arrived yet, nothing is saved and only the question shows, with no status. If some had, the partial text is saved as "(stopped)".
-- Measured: switching away from a brand-new chat also came back with only the question. Not clear whether that switch reloaded the page; the plan covers both cases.
-- Measured: one full 2,500-word reply took 147 s in dev. On the live site the 60 s limit would cut it, so the text so far must be saved while it streams.
+### M1 Reply survives closing the tab (batch 5)
+- Done: a reply runs on the server until it ends, whatever the browser does (reload, closed tab, **New chat**, lost connection). Coming back shows the text so far and "Still working…", refreshed every 2 s while the tab is visible. The same goes for a reply that continues after an approval.
+- How: `startTurn` saves the question and an empty `streaming` reply before Gemini is asked. `keepAlive` (`src/lib/ai/keep-alive.ts`) then makes one small database write per second: it saves the text so far, renews `heartbeat_at` and reads the Stop request. `after()` keeps the function alive. `finishTurn` saves the end.
+- Migration `0002` (applied 2026-12-28): `streaming` in `message_status`, plus `heartbeat_at` and `cancel_requested_at` on `message`.
+- Not touched: `claimToolCall`, `settleToolCall`, `policy.ts`.
+- Measured before (2026-12-28, `npm run dev`): alt-tab, minimizing and switching from an existing chat already worked. A reload, closing the tab or **New chat** cut the reply off, and if no text had arrived yet, only the question was left. One 2,500-word reply took 147 s.
 - Decided (2026-12-28): website on a computer only for now. Phone lock and app switching are not measured.
-- Decided: Stop may take about a second. Poll for a running reply only while the tab is visible. A turn that pauses for an approval still ends the request.
-- To confirm on the live site after the merge: a reply finishes after the tab closes, and Stop ends it on the server. Not measured before; Vercel cancels on disconnect only if `supportsCancellation` is set, and it isn't.
-- Order matters: run the migration before the new `schema.ts` is used, in dev or on the live site. Drizzle names every column on insert, so one missing column fails every message.
-- The gap: `/api/chat` passes `request.signal` to the loop, so a reload, closing the tab or **New chat** (a full page load) stops the reply.
-- The plan: finish the turn on the server with `after()`, make Stop its own request, add a `streaming` message status plus `heartbeat_at` and `cancel_requested_at` (migration `0002`, applied 2026-12-28), and have the client poll the database when you come back. No Redis.
-- Decided (2026-12-28): one small database write per second while a reply runs. It saves the text so far, renews `heartbeat_at` and reads the Stop request. A `streaming` reply with no heartbeat for 15 s shows as cut off (replaces the plan's 70 s rule). The write only touches a reply that is still `streaming`, so a late one can't overwrite the finished reply.
-- Decided: a reply ends cleanly at 55 s, in dev too, so its text and tool calls are saved before the 60 s limit.
-- Decided: closing the tab cancels nothing. In Allow all, tools keep running; only Stop ends them.
+- Decided: closing the tab cancels nothing. In Allow all, tools keep running; only Stop, deleting the chat or the time limit ends them.
+- Decided: Stop is a request of its own (`POST /api/chat/stop`) and takes about a second. The stream sends the reply's id first, so a brand-new chat can be stopped too.
+- Decided: a reply ends cleanly at 55 s, in dev too, so its text and tool calls are saved before Vercel's 60 s limit.
+- Decided: a `streaming` reply with no heartbeat for 15 s shows as "(cut off)". The heartbeat only touches a reply that is still `streaming`, so a late one can't overwrite the finished reply.
+- Decided: an empty reply is kept and labelled "(stopped)" or "(cut off)", so a question never stands alone. Retry replaces it.
 - Decided: a message sent while a reply is running in that chat is refused ("A reply is still running. Wait or press Stop."). Checked and saved in one transaction, before waiting approvals are cancelled.
-- Decided: an empty reply that failed or was cut off is kept and labelled "(cut off)", so a question never stands alone. Retry skips or removes it.
-- Decided: the client polls a small endpoint for the one running reply, not `router.refresh()`: `ChatView` ignores new props, and after a new chat's `replaceState` the router still thinks it is on "/". A dropped connection also switches to polling.
-- Decided: Stop keeps the connection open and shows "Stopping…". The stream sends the message id first, so a brand-new chat can be stopped too.
-- If the chat is deleted while a reply runs, the reply stops.
+- Decided: a turn that pauses for an approval still ends the request.
+- Decided: the browser polls `GET /api/messages/[id]`, not `router.refresh()`: `ChatView` ignores new props, and after a new chat's `replaceState` the router still thinks it is on "/".
+- Order matters for any later column: run the migration before the new `schema.ts` is used, in dev or on the live site. Drizzle names every column on insert, so one missing column fails every message.
+- Validated (2026-12-29): 14 cases on the production build in a real browser, with a throwaway database and scripted stand-ins for Gemini and the task tool: reload, closed tab, **New chat**, Stop, time limit, Retry, approvals (each tool ran once), a deleted chat, another user. Not yet seen: a full reply from the real Gemini in the signed-in app (see C10).
+- To confirm on the live site after the merge: a reply finishes after the tab closes, and Stop ends it on the server.
+- Accepted: if the server is killed before it can save (a crash, not the time limit), the text up to the last second is kept, but not which tools ran. The browser says to check before retrying.
 - Later (asked for 2026-12-28): a reply that shows "(cut off)" needs a Retry button after a reload too. Today Retry only appears if the page was open when the reply ended. Keep the warning that some actions may already have run.
-- The limit: the 60 s `maxDuration` still applies.
+- Later: Retry after a reply with some text saves the question again, so a reload shows it twice.
 - Plan: docs/plans/m1-background-replies.md. Where it differs from this card, the card is right.
+
+### C10 Answers when Gemini is slow to start
+- Seen (2026-12-28): three messages in a row ended as "(cut off)" at 55 s with no text. Measured on 2026-12-29 with one or two tries each: the first model in `GEMINI_MODELS` needed 19 s and 33 s to start, the other two sent nothing within 50 s. A plain API request took under 0.5 s, so it isn't the connection.
+- Cause: `walkModels` (`src/lib/ai/fallback.ts`) gives up on a model after 10 s and cancels it. The first model is dropped before it answers, then the second, and the last one gets the 35 s that are left. Not caused by M1: replies took up to 343 s on 2026-12-28 before it.
+- Scope: a slow model keeps its chance. After 10 s the next model starts too, and the first one to answer is used; the others are cancelled.
+- Boundaries: a busy model (429/500/503/504) is still retried once and then skipped. Text from two models must never mix. Stop and the 55 s limit still end everything.
+- Done means: tests with fake models where the first starts after 20 s and the others never do, and the reply comes from the first. Then a real reply in the signed-in app.
+- Open: this uses more of the free quota, up to one request per model for a slow message. Is that acceptable, or should the 10 s limit just be longer?
+- Until then, for testing: leave only one model in `GEMINI_MODELS` (the last one has no 10 s limit) and restart the server.
 
 ### C9 Retry keeps the same chat (bug)
 - Seen (2026-12-28): in a new chat, when the first message fails with a 500, each Retry adds another chat with the same name to the sidebar.

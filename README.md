@@ -5,6 +5,7 @@ A chat app where Google Gemini reads and manages your **Google Calendar, Gmail a
 - Sign in with Google (Better Auth); each user sees only their own chats.
 - A new chat opens with what's overdue, due today and coming up in the next 7 days (tasks and events).
 - Streaming chat with Gemini, saved conversation history (PostgreSQL + Drizzle ORM).
+- A reply keeps running on the server if you reload or close the tab. Come back and it's there, or still being written.
 - Tool results show as cards (events, emails, tasks, drafts, Discord posts).
 - Approval modes: **Ask** (approve every change), **Smart** (approve deletes, event edits, and changes that affect other people), **Allow all** (with a warning).
 - Approval cards name the event or task they change, with its date.
@@ -161,12 +162,12 @@ All variables are validated with Zod at startup (`src/lib/env.ts`); the server r
 | `npm run lint` | ESLint |
 | `npm run db:generate` / `db:migrate` / `db:studio` | Drizzle Kit |
 
-Tests cover the risk policy, approval bookkeeping, tool-result display (including untrusted output), chat history conversion, date formatting, the Today panel's grouping, the Google Calendar reader, and our MCP server's Tasks and Discord tools (with a fake `fetch`).
+Tests cover the risk policy, approval bookkeeping, tool-result display (including untrusted output), chat history conversion, date formatting, replies that outlive the page (heartbeat, Stop, polling), the Today panel's grouping, the Google Calendar reader, and our MCP server's Tasks and Discord tools (with a fake `fetch`).
 
 ## Security
 
 - **Credentials stay on the server.** API keys, the Discord token and Google OAuth tokens never reach the browser. OAuth tokens are stored encrypted (Better Auth `encryptOAuthTokens`).
-- **Every API route checks the session** (401 when signed out). Conversations and tool calls are looked up by owner, so another user's ID returns **404**, not their data.
+- **Every API route checks the session** (401 when signed out). Conversations, messages and tool calls are looked up by owner, so another user's ID returns **404**, not their data.
 - **Our MCP server** (`/api/mcp`) only accepts requests with the internal secret (timing-safe comparison) and the user's Google token.
 - **Tool allowlist**: Gemini only sees the tools listed above. Discord channels come from a server-side allowlist (Gemini sees names, never IDs); posts never ping anyone (`allowed_mentions: { parse: [] }`) and say who requested them.
 - **Human in the loop**: write actions are risk-rated (`src/lib/mcp/policy.ts`) and wait for approval according to the chat's mode. Approving runs the **stored** input, exactly once (atomic status update; a double click gets 404).
@@ -183,7 +184,11 @@ Tests cover the risk policy, approval bookkeeping, tool-result display (includin
 | Home screen: Tasks or Calendar fails | "Couldn't load your tasks (or events) right now."; the other list still shows |
 | One MCP server down | Its tools are skipped; the others keep working |
 | Tool fails | The card shows the error; Gemini is told and explains |
-| Stop button / closed tab | Reply saved as "(stopped)" |
+| Stop button | The server ends the reply within about a second and saves it as "(stopped)" |
+| Closed tab, reload or lost connection | The reply finishes on the server. The chat shows the text so far and "Still working…" until it's done |
+| Reply not finished after 55 s | It ends as "(cut off)", with its text and tool calls saved (Vercel stops a request at 60 s) |
+| Server crashes during a reply | After 15 s the reply shows as "(cut off)", with the text saved up to the last second |
+| Message sent while a reply is running in that chat | Refused: "A reply is still running. Wait or press Stop." |
 | Unknown or someone else's conversation | 404 |
 | Signed out | 401 / redirect to sign-in |
 
@@ -192,12 +197,13 @@ Tests cover the risk policy, approval bookkeeping, tool-result display (includin
 ```
 src/app/(auth)/sign-in        Sign-in page
 src/app/(chat)/               Chat layout, new chat, /c/[id] conversation
-src/app/api/chat              Chat turn: Gemini + tools, NDJSON stream
+src/app/api/chat              Chat turn: Gemini + tools, NDJSON stream; chat/stop ends a running reply
+src/app/api/messages/[id]     One message, polled while its reply runs without a stream
 src/app/api/tool-calls/[id]   Approve / reject a pending tool call
 src/app/api/conversations     List, rename/mode, delete conversations
 src/app/api/mcp               Our MCP server (Streamable HTTP, stateless)
 src/mcp-server/               Our MCP tools: tasks.ts, discord.ts
-src/lib/ai/                   Gemini client, agent loop, history, system prompt
+src/lib/ai/                   Gemini client, agent loop, heartbeat (keep-alive), history, system prompt
 src/lib/mcp/                  MCP client, tool allowlist, risk policy, result cards
 src/lib/db/                   Drizzle schema, queries
 src/lib/google/               Google Tasks and Calendar REST calls
@@ -212,6 +218,7 @@ docs/                         Phase 0 spike notes, MCP tool snapshot
 
 - Gmail and Calendar MCP are Google **Developer Preview** services: tool names may change, and only users in the enrolled Workspace domain can use them. Use test data only.
 - On the Gemini free tier, rate limits can pause the chat for a minute (or until the daily reset).
+- A reply can take at most 55 s, tools included. Closing the tab doesn't cancel it, so in Allow all its tools keep running; press Stop to end it.
 - Gmail is drafts only: no email can be sent or deleted from the chat.
 - A deleted task can't be restored from the chat. Tasks can't be moved between lists, and a due date can be changed but not removed.
 
