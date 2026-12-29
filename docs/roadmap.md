@@ -14,12 +14,13 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | 2 | C6 Rename chats | **Done** (PR #21) | `feat/rename-chats` | No | No |
 | 3 | S2 Today/Upcoming home screen | **Done** (PR #22) | `feat/today-screen` | No | No |
 | 4 | S3 AI edits tasks and events | **Done** (PR #23) | `feat/edit-tools` | No | Yes: `policy.ts` |
-| 5 | M1 Reply survives closing the tab | In review (PR) | `feat/background-replies` | Yes | No |
+| 5 | M1 Reply survives closing the tab | **Done** (PR #24) | `feat/background-replies` | Yes | No |
 | 6 | S1 Own task data | Planned | | Yes | No |
 | 7 | M2 Edit messages, with branches | Planned | | Yes | No |
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
-| – | C10 Answers when Gemini is slow to start | **Next**, before M1 is merged | `fix/slow-models` | No | No |
-| – | C9 Retry keeps the same chat (bug) | To do, separate session | `fix/retry-same-chat` | No expected | No |
+| – | C10 Answers when Gemini is slow to start | **Done** (PR #25) | `fix/slow-models` | No | No |
+| – | C9 Retry keeps the same chat (bug) | In review (PR) | `fix/retry-same-chat` | No | No |
+| – | C11 Backup models in every step | To do, next | `fix/backup-every-step` | No | No |
 | – | Push reminders (daily digest) | **Shelved** | | Yes | No |
 
 Why this order: the smallest and safest first, the most visible value for students next, and the schema changes last.
@@ -94,24 +95,8 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Accepted: if the server is killed before it can save (a crash, not the time limit), the text up to the last second is kept, but not which tools ran. The browser says to check before retrying.
 - Later (asked for 2026-12-28): a reply that shows "(cut off)" needs a Retry button after a reload too. Today Retry only appears if the page was open when the reply ended. Keep the warning that some actions may already have run.
 - Later: Retry after a reply with some text saves the question again, so a reload shows it twice.
+- Later: Stop can't interrupt loading the tools at the start of a reply. If Google's servers hang, Stop can take up to about 30 s.
 - Plan: docs/plans/m1-background-replies.md. Where it differs from this card, the card is right.
-
-### C10 Answers when Gemini is slow to start
-- Seen (2026-12-28): three messages in a row ended as "(cut off)" at 55 s with no text. Measured on 2026-12-29 with one or two tries each: the first model in `GEMINI_MODELS` needed 19 s and 33 s to start, the other two sent nothing within 50 s. A plain API request took under 0.5 s, so it isn't the connection.
-- Cause: `walkModels` (`src/lib/ai/fallback.ts`) gives up on a model after 10 s and cancels it. The first model is dropped before it answers, then the second, and the last one gets the 35 s that are left. Not caused by M1: replies took up to 343 s on 2026-12-28 before it.
-- Scope: a slow model keeps its chance. After 10 s the next model starts too, and the first one to answer is used; the others are cancelled.
-- Boundaries: a busy model (429/500/503/504) is still retried once and then skipped. Text from two models must never mix. Stop and the 55 s limit still end everything.
-- Done means: tests with fake models where the first starts after 20 s and the others never do, and the reply comes from the first. Then a real reply in the signed-in app.
-- Open: this uses more of the free quota, up to one request per model for a slow message. Is that acceptable, or should the 10 s limit just be longer?
-- Until then, for testing: leave only one model in `GEMINI_MODELS` (the last one has no 10 s limit) and restart the server.
-
-### C9 Retry keeps the same chat (bug)
-- Seen (2026-12-28): in a new chat, when the first message fails with a 500, each Retry adds another chat with the same name to the sidebar.
-- Cause: `POST /api/chat` creates the conversation first, but the browser learns its id only from the `conversation` event in the stream. If anything fails in between (saving the message, reading the history, getting the Google token), the reply is a plain 500 without the id, so Retry starts a new chat.
-- Scope: a first message that fails and is retried, however many times, leaves one chat in the sidebar.
-- Boundaries: Retry must not save the question twice (`isRepeatOf`), and must still refuse a chat that belongs to someone else.
-- Done means: a route test where the first save fails and the retry succeeds ends with one conversation and one user message.
-- Open: how to fix it: send the id with the error, create the chat and its first message in one transaction, or let the browser choose the id? After a failure with no retry, should the chat stay in the sidebar or not?
 
 ### C10 Answers when Gemini is slow to start
 - Seen (2026-12-28): three messages in a row on the M1 branch ended at its 55 s limit with no text. Measured on 2026-12-29 with one or two tries each: the first model in `GEMINI_MODELS` needed 19 s and 33 s to start, the other two sent nothing within 50 s. A plain API request took under 0.5 s, so it isn't the connection.
@@ -119,9 +104,25 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Done: a slow model keeps its chance. After 10 s without a first chunk the next model starts beside it. The first one to answer is used and the others are cancelled, so text from two models never mixes. A busy model (429/500/503/504) is still retried once, then the next one starts.
 - Decided (2026-12-29): the extra free quota is accepted, up to one request per model for a slow message (two if a model is busy).
 - Decided: an error that isn't "busy" (a bad key, an unknown model) starts no more models, but one that is already running may still answer.
-- Limit: this applies to each step of a reply. A reply with several tool calls can still run into the 60 s limit when every step starts slowly.
+- Limit: this applies to each step of a reply. A reply with several tool calls can still run into the 55 s limit when every step starts slowly.
 - Tried with the real Gemini (2026-12-29, one short prompt, outside the app): the second and third models started at 10 s and 20 s, the first one answered at 21.4 s and was used.
 - To confirm: a real reply in the signed-in app.
+
+### C9 Retry keeps the same chat (bug)
+- Seen (2026-12-28): in a new chat, when the first message fails with a 500, each Retry added another chat with the same name to the sidebar.
+- Cause: `POST /api/chat` created the conversation first, but the browser learns its id only from the `conversation` event in the stream. If anything failed in between, the reply was a plain 500 without the id, so Retry started a new chat.
+- Done: `startChat` saves the chat, its first message and the empty reply in one transaction, after the Google token is read. If it fails, nothing is saved, so a Retry starts clean.
+- Decided (2026-12-29): a first message that fails and isn't retried leaves no chat in the sidebar. The text stays on screen with Retry until the page is left.
+- Tested in a browser with a throwaway database that refuses the first two saves: chats after each try were 1, 2, 3 before the fix and 0, 0, 1 after it.
+- Accepted: if the connection drops after the save but before the browser gets the chat's id, Retry still makes a second chat. Fixing that means letting the browser choose the id.
+
+### C11 Backup models in every step
+- Seen (2026-12-29, in a code review): after a backup model answers one step of a reply, the next steps skip the models before it (`startAt` in `walkModels`). If the last model answered, the next step asks only that one.
+- Effect: if that model then hangs or is busy, the reply is cut off or fails, possibly after a tool already ran, while another model could have answered.
+- Scope: a later step still asks the model that answered last first, but keeps all the others as backup.
+- Boundaries: the C10 rules stay: 10 s before the next model starts, one retry when busy, never text from two models.
+- Done means: a test where the last model answered step 1, then hangs in step 2, and another model answers.
+- Open: which backup comes first, the preferred model or the next one in the list? (The preferred one)
 
 ### S1 Own task data
 - A Neon copy of the user's Google Tasks: faster S2, a place for C3's reminder time, a change history.
