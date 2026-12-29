@@ -1,5 +1,5 @@
 # Roadmap and status
-Last updated: 2026-12-28. Update this file in the same PR as the change it describes.
+Last updated: 2026-12-29. Update this file in the same PR as the change it describes.
 Detailed plans for the next batches (files, commits, checks, decisions): `docs/plans/`. Read the card's plan before starting it.
 
 ## Where things stand
@@ -18,6 +18,7 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | 6 | S1 Own task data | Planned | | Yes | No |
 | 7 | M2 Edit messages, with branches | Planned | | Yes | No |
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
+| – | C10 Answers when Gemini is slow to start | In review (PR), before M1 is merged | `fix/slow-models` | No | No |
 | – | Push reminders (daily digest) | **Shelved** | | Yes | No |
 
 Why this order: the smallest and safest first, the most visible value for students next, and the schema changes last.
@@ -77,6 +78,16 @@ Why this order: the smallest and safest first, the most visible value for studen
 - The plan: finish the turn on the server with `after()`, make Stop its own request, add a `streaming` message status (migration), and have the client poll the database when you come back. No Redis.
 - The limit: the 60 s `maxDuration` still applies.
 - Plan: docs/plans/m1-background-replies.md (starts with a no-code measurement step)
+
+### C10 Answers when Gemini is slow to start
+- Seen (2026-12-28): three messages in a row on the M1 branch ended at its 55 s limit with no text. Measured on 2026-12-29 with one or two tries each: the first model in `GEMINI_MODELS` needed 19 s and 33 s to start, the other two sent nothing within 50 s. A plain API request took under 0.5 s, so it isn't the connection.
+- Cause: `walkModels` (`src/lib/ai/fallback.ts`) gave up on a model after 10 s and cancelled it, so the first model was dropped before it could answer.
+- Done: a slow model keeps its chance. After 10 s without a first chunk the next model starts beside it. The first one to answer is used and the others are cancelled, so text from two models never mixes. A busy model (429/500/503/504) is still retried once, then the next one starts.
+- Decided (2026-12-29): the extra free quota is accepted, up to one request per model for a slow message (two if a model is busy).
+- Decided: an error that isn't "busy" (a bad key, an unknown model) starts no more models, but one that is already running may still answer.
+- Limit: this applies to each step of a reply. A reply with several tool calls can still run into the 60 s limit when every step starts slowly.
+- Tried with the real Gemini (2026-12-29, one short prompt, outside the app): the second and third models started at 10 s and 20 s, the first one answered at 21.4 s and was used.
+- To confirm: a real reply in the signed-in app.
 
 ### S1 Own task data
 - A Neon copy of the user's Google Tasks: faster S2, a place for C3's reminder time, a change history.

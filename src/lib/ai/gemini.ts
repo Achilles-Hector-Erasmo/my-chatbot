@@ -12,8 +12,9 @@ import { walkModels } from "./fallback";
 import { safeThinking, type Thinking } from "./models";
 
 // @google/genai client; generateContentStream along the model chain GEMINI_MODELS 
-// A busy model (429/500/503/504) gets one retry, a slow one (no first chunk in 10 s) is skipped, then the next
-// model takes over, all before any output. Model names come from .env.local (personal AI Studio account, free tier).
+// A busy model (429/500/503/504) gets one retry, then the next model takes over. A slow one (no first chunk in 10 s)
+// keeps running beside the next model, and the first to answer is used. All before any output.
+// Model names come from .env.local (personal AI Studio account, free tier).
 const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
 
 const MODEL_NAMES = env.GEMINI_MODELS.map((m) => m.model);
@@ -76,7 +77,7 @@ export async function openModelStream(args: StreamArgs): Promise<ModelStream> {
     const { model, result, fellBackFrom } = await walkModels({
         models: MODEL_NAMES,
         startAt: args.model,
-        open: (m, signal) => start(m, { ...args, signal }), // signal = Stop, or "no first chunk in 10 s"
+        open: (m, signal) => start(m, { ...args, signal }), // signal = Stop, or another model answered first
         signal: args.signal,
     });
     return { model, fellBackFrom, chunks: result };
