@@ -1,23 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAgentLoop } from "@/lib/ai/agent-loop";
-import { finishTurn, getConversation, interruptTurn, renewTurn, startTurn } from "@/lib/db/queries";
+import { finishTurn, getConversation, interruptTurn, renewTurn, startChat, startTurn } from "@/lib/db/queries";
+import { getGoogleToken } from "@/lib/google";
 import { POST } from "./route";
 
 // What this route hands to the agent loop. The loop, the database, Google and MCP are fakes: nothing leaves this machine.
 const { after } = vi.hoisted(() => ({ after: vi.fn() }));
 vi.mock("next/server", () => ({ after })); // the real one only works inside a Next.js request
 vi.mock("@/lib/session", () => ({ getUser: async () => ({ id: "u1", name: "Test" }) }));
-vi.mock("@/lib/google", () => ({ getGoogleToken: async () => "token" }));
+vi.mock("@/lib/google", () => ({ getGoogleToken: vi.fn(async () => "token") }));
 const { close } = vi.hoisted(() => ({ close: vi.fn() }));
 vi.mock("@/lib/mcp/client", () => ({ createMcpSession: () => ({ close }) }));
 vi.mock("@/lib/mcp/registry", () => ({ loadTools: async () => [] }));
 vi.mock("@/lib/ai/agent-loop", () => ({ runAgentLoop: vi.fn() }));
 vi.mock("@/lib/db/queries", () => ({
-  createConversation: vi.fn(),
   finishTurn: vi.fn(async () => true),
   getConversation: vi.fn(),
   interruptTurn: vi.fn(async () => {}),
   renewTurn: vi.fn(async () => "ok"),
+  startChat: vi.fn(),
   startTurn: vi.fn(),
   touchConversation: vi.fn(),
 }));
@@ -85,6 +86,43 @@ describe("POST /api/chat and the saved reply", () => {
     vi.mocked(runAgentLoop).mockRejectedValue(new Error("broken"));
     expect(await send()).toContain('"type":"error"');
     expect(interruptTurn).toHaveBeenCalledWith(vi.mocked(startTurn).mock.calls[0][0].assistantId);
+  });
+});
+
+describe("POST /api/chat and a new chat", () => {
+  const first = (extra = {}) => {
+    const body = JSON.stringify({ text: "Hi", approvalMode: "smart", ...extra });
+    return POST(new Request("http://localhost/api/chat", { method: "POST", body }));
+  };
+  beforeEach(() => void vi.mocked(startChat).mockReset().mockResolvedValue({ convo: chat("smart"), history: [] }));
+
+  it("saves the chat and its first message in one step, and tells the browser the chat's id", async () => {
+    const events = (await (await first()).text()).trim().split("\n").map((line) => JSON.parse(line));
+    expect(startChat).toHaveBeenCalledWith({ userId: "u1", text: "Hi", assistantId: events[0].messageId, approvalMode: "smart" });
+    expect(events[1]).toEqual({ type: "conversation", id: CHAT, title: "Test" });
+    expect(startTurn).not.toHaveBeenCalled();
+  });
+
+  it("a first save that fails and is retried goes through that one step again", async () => {
+    vi.mocked(startChat).mockRejectedValueOnce(new Error("database down"));
+    await expect(first()).rejects.toThrow("database down"); // Next.js answers 500
+    expect(runAgentLoop).not.toHaveBeenCalled();
+    expect(await (await first({ retry: true })).text()).toContain('"status":"complete"');
+    expect(startChat).toHaveBeenCalledTimes(2);
+    expect(startTurn).not.toHaveBeenCalled();
+  });
+
+  it("saves nothing when the Google token can't be read", async () => {
+    vi.mocked(getGoogleToken).mockRejectedValueOnce(new Error("database down"));
+    await expect(first()).rejects.toThrow("database down");
+    expect(startChat).not.toHaveBeenCalled();
+  });
+
+  it("someone else's chat is not found, and no new one is made", async () => {
+    vi.mocked(getConversation).mockResolvedValue(null as never);
+    expect((await first({ conversationId: CHAT, retry: true })).status).toBe(404);
+    expect(startChat).not.toHaveBeenCalled();
+    expect(startTurn).not.toHaveBeenCalled();
   });
 });
 

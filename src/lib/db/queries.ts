@@ -26,12 +26,6 @@ export async function getConversation(userId: string, id: string) {
   return row ?? null;
 }
 
-/** approvalMode: the mode picked before the first message; the database default ("ask") if none. */
-export async function createConversation(userId: string, title: string, approvalMode?: ApprovalModeValue) {
-  const [row] = await db.insert(conversation).values({ userId, title, approvalMode }).returning();
-  return row;
-}
-
 // The server renews heartbeat_at while it writes a reply. Older than this: the server was cut off (time limit, crash).
 // Compared inside the database, so a wrong clock on one machine doesn't matter.
 const alive = sql<boolean>`coalesce(${message.heartbeatAt} > now() - interval '15 seconds', false)`;
@@ -88,10 +82,44 @@ export async function getMessage(userId: string, id: string) {
   return { row, calls };
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+const TITLE_CHARS = 60; // a new chat is named after its first message
+
+// clock_timestamp(): now() is the same for the whole transaction, and messages are sorted by this time.
+const createdAt = sql`clock_timestamp()`;
+
+async function saveQuestion(tx: Tx, conversationId: string, text: string) {
+  const question = { id: crypto.randomUUID(), role: "user" as const, content: text, parts: null };
+  await tx.insert(message).values({ ...question, conversationId, createdAt });
+  return question;
+}
+
+/** The empty reply the turn will fill in. */
+async function saveEmptyReply(tx: Tx, conversationId: string, id: string) {
+  await tx.insert(message).values({ id, conversationId, role: "assistant", status: "streaming", heartbeatAt: sql`now()`, createdAt });
+}
+
+type StartChat = { userId: string; text: string; assistantId: string; approvalMode?: ApprovalModeValue };
+
+/**
+ * Begins a new chat: the chat, its first message and the empty reply are saved together or not at all.
+ * If this fails, the browser never learns the chat's id, so Retry starts over: nothing may be left behind (C9).
+ * approvalMode: the mode picked before the first message; the database default ("ask") if none.
+ */
+export async function startChat({ userId, text, assistantId, approvalMode }: StartChat) {
+  return db.transaction(async (tx) => {
+    const [convo] = await tx.insert(conversation).values({ userId, title: text.slice(0, TITLE_CHARS), approvalMode }).returning();
+    const question = await saveQuestion(tx, convo.id, text);
+    await saveEmptyReply(tx, convo.id, assistantId);
+    return { convo, history: [question] };
+  });
+}
+
 type StartTurn = { conversationId: string; text: string; assistantId: string; retry?: boolean };
 
 /**
- * Begins a turn: saves the user's message and an empty reply with status "streaming", and returns the history for Gemini.
+ * Begins a turn in an existing chat: saves the user's message and an empty reply with status "streaming", and returns the history for Gemini.
  * null = a reply is still running in this conversation; then nothing changes, so waiting approvals stay too.
  * The conversation row is locked first: of two messages sent at the same moment, the second one sees the first one's reply.
  * Only call after getConversation() confirmed ownership.
@@ -122,16 +150,9 @@ export async function startTurn({ conversationId, text, assistantId, retry }: St
       }
     }
 
-    // clock_timestamp(): now() is the same for the whole transaction, and messages are sorted by this time.
-    const createdAt = sql`clock_timestamp()`;
     const history = rows.map((r) => ({ id: r.id, role: r.role, content: r.content, parts: r.parts }));
-    if (!retry || !isRepeatOf(rows.at(-1), text)) {
-      const question = { id: crypto.randomUUID(), role: "user" as const, content: text, parts: null };
-      await tx.insert(message).values({ ...question, conversationId, createdAt });
-      history.push(question);
-    }
-    const heartbeatAt = sql`now()`;
-    await tx.insert(message).values({ id: assistantId, conversationId, role: "assistant", status: "streaming", heartbeatAt, createdAt });
+    if (!retry || !isRepeatOf(rows.at(-1), text)) history.push(await saveQuestion(tx, conversationId, text));
+    await saveEmptyReply(tx, conversationId, assistantId);
     return history;
   });
 }
@@ -140,7 +161,7 @@ type FinishedReply = Pick<typeof message.$inferSelect, "id" | "conversationId" |
 type NewToolCall = Omit<typeof toolCall.$inferInsert, "messageId" | "conversationId">;
 
 /**
- * Saves how a turn ended, and its new tool calls, together (both or neither). The row exists since startTurn.
+ * Saves how a turn ended, and its new tool calls, together (both or neither). The row exists since startTurn or startChat.
  * false = the conversation was deleted meanwhile, so there is nothing to save.
  */
 export async function finishTurn({ id, conversationId, ...reply }: FinishedReply, calls: NewToolCall[]) {

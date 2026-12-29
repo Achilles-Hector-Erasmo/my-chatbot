@@ -7,11 +7,11 @@
 import { z } from "zod";
 import { approvalMode } from "@/lib/db/schema";
 import {
-  createConversation,
   finishTurn,
   getConversation,
   interruptTurn,
   renewTurn,
+  startChat,
   startTurn,
   touchConversation,
 } from "@/lib/db/queries";
@@ -48,22 +48,22 @@ export async function POST(request: Request) {
   const { conversationId, text, timeZone, approvalMode: mode, retry } = parsed.data;
 
   // An existing conversation must belong to this user; otherwise it "doesn't exist" (FR-3).
-  let convo = conversationId ? await getConversation(user.id, conversationId) : null;
-  if (conversationId && !convo) return Response.json({ error: "Not found" }, { status: 404 });
-  const isNew = !convo;
-  convo ??= await createConversation(user.id, text.slice(0, 60), mode);
-  const { id, title } = convo;
+  const existing = conversationId ? await getConversation(user.id, conversationId) : null;
+  if (conversationId && !existing) return Response.json({ error: "Not found" }, { status: 404 });
 
-  const googleToken = await getGoogleToken(user.id); // before startTurn: if this fails, no reply is left "streaming"
+  const googleToken = await getGoogleToken(user.id); // before anything is saved: if this fails, nothing is left behind
   const assistantId = crypto.randomUUID();
-  const history = await startTurn({ conversationId: id, text, assistantId, retry });
+  const { convo, history } = existing
+    ? { convo: existing, history: await startTurn({ conversationId: existing.id, text, assistantId, retry }) }
+    : await startChat({ userId: user.id, text, assistantId, approvalMode: mode });
   if (!history) return Response.json({ error: "A reply is still running. Wait or press Stop." }, { status: 409 });
+  const { id, title } = convo;
 
   const body = ndjsonStream(async (write) => {
     const { send, soFar } = collectText(write);
     const turn = keepAlive({ beat: () => renewTurn(assistantId, soFar()), startedAt });
     send({ type: "start", messageId: assistantId });
-    if (isNew) send({ type: "conversation", id, title });
+    if (!existing) send({ type: "conversation", id, title });
     if (!googleToken) send({ type: "reconnect-google" }); // chat still works, just without tools
 
     const session = googleToken ? createMcpSession(googleToken, user.name) : null;
