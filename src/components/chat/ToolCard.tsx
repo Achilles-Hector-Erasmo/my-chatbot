@@ -9,6 +9,7 @@ import { TaskList } from "./cards/TaskList";
 import { DraftCreated } from "./cards/DraftCreated";
 import { DiscordPosted } from "./cards/DiscordPosted";
 import { TargetItem } from "./cards/TargetItem";
+import { duplicateWarning } from "./cards/format";
 import { ConfirmCard, type Decision } from "./ConfirmCard";
 import { toolLabel, toolLine } from "./labels";
 
@@ -25,8 +26,10 @@ type Props = ToolItem & { busy: boolean; onDecide: (decision: Decision) => void 
 
 export function ToolCard({ tool, status, display, error, approval, busy, onDecide }: Props) {
   const label = toolLabel(tool);
+  const duplicate = display?.kind === "duplicate" ? display : null;
   if (status === "pending_approval" && approval) {
-    return <ConfirmCard tool={tool} label={label} {...approval} disabled={busy} onDecide={onDecide} />;
+    const warning = duplicate ? duplicateWarning(duplicate) : undefined;
+    return <ConfirmCard tool={tool} label={label} {...approval} warning={warning} disabled={busy} onDecide={onDecide} />;
   }
 
   const line = toolLine(status, label, error);
@@ -40,7 +43,8 @@ export function ToolCard({ tool, status, display, error, approval, busy, onDecid
     </p>
   );
   const nameless = display?.kind === "target" && display.title === null; // the lookup failed: nothing to name
-  if (!display || nameless) return <div className="mb-1">{header}</div>;
+  // After the decision a duplicate has nothing to show either: the call wasn't about the old tasks.
+  if (!display || nameless || duplicate) return <div className="mb-1">{header}</div>;
 
   return (
     <div className="mb-2 rounded-lg border bg-surface text-sm">

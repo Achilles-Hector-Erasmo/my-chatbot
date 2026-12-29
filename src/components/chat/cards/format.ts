@@ -25,3 +25,10 @@ export function targetWhen({ item, when, series }: Extract<ToolDisplay, { kind: 
   if (item === "task") return `due ${date}`;
   return series ? `first on ${date}` : date; // for a whole series, Google gives the date of its first event
 }
+
+/** The warning on the card for a new task (C14): "You already have an open task with this name (due Wed, Dec 30, 2026)." */
+export function duplicateWarning({ count, due }: Extract<ToolDisplay, { kind: "duplicate" }>): string {
+  const date = due ? formatWhen(due, true) : "";
+  if (count === 1) return `You already have an open task with this name${date && ` (due ${date})`}.`;
+  return `You already have ${count} open tasks with this name${date && ` (earliest due ${date})`}.`;
+}

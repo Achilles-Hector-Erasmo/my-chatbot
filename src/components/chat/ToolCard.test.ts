@@ -9,6 +9,38 @@ const html = (item: Omit<ToolItem, "id">) => renderToStaticMarkup(createElement(
 /** The visible words only: no tags, no attributes. */
 const words = (markup: string) => markup.replace(/<[^>]*>/g, " ").replaceAll("&quot;", '"').replace(/\s+/g, " ").trim();
 
+describe("ToolCard and a new task whose name already exists", () => {
+  const display: ToolDisplay = { kind: "duplicate", count: 1, due: "2026-12-30" };
+  const warning = "You already have an open task with this name (due Wed, Dec 30, 2026).";
+  const waiting = {
+    tool: "tasks_create", status: "pending_approval", approval: { risk: "low", summary: 'Create the task "Buy milk"', input: { title: "Buy milk" } },
+  } as const;
+
+  it("warns while the call waits, with both buttons still usable", () => {
+    const card = html({ ...waiting, display });
+    expect(words(card)).toContain(`Create the task "Buy milk" ⚠ ${warning}`);
+    expect(card.match(/<button/g)).toHaveLength(2);
+    expect(card).not.toContain('disabled=""');
+    const id = card.match(/aria-describedby="([^"]+)"/)?.[1];
+    expect(id && card.includes(`<p id="${id}"`)).toBe(true); // a screen reader reads the warning with the card
+  });
+
+  it("doesn't warn without a match", () => {
+    const card = html({ ...waiting, display: null });
+    expect(card).not.toContain("⚠");
+    expect(card).not.toContain("aria-describedby");
+  });
+
+  it.each([
+    ["cancelled", { status: "failed", error: "Rejected." }],
+    ["failed", { status: "failed", error: "Google Tasks returned HTTP 500." }],
+    ["running", { status: "running" }],
+    ["done, without a result card", { status: "succeeded" }],
+  ] as const)("shows only the status line once it is %s", (_name, call) => {
+    expect(html({ tool: "tasks_create", ...call, display })).toBe(html({ tool: "tasks_create", ...call, display: null }));
+  });
+});
+
 describe("ToolCard and the item a call changes", () => {
   it("names the item of a cancelled call", () => {
     const card = html({ tool: "tasks_complete", status: "failed", error: "Rejected.", display: milk });

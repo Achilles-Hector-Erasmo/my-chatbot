@@ -8,7 +8,7 @@ A chat app where Google Gemini reads and manages your **Google Calendar, Gmail a
 - A reply keeps running on the server if you reload or close the tab. Come back and it's there, or still being written.
 - Tool results show as cards (events, emails, tasks, drafts, Discord posts).
 - Approval modes: **Ask** (approve every change), **Smart** (approve deletes, event edits, and changes that affect other people), **Allow all** (with a warning).
-- Approval cards name the event or task they change, with its date.
+- Approval cards name the event or task they change, with its date, and warn when a new task has the same name as an open one.
 
 ## How it fits together
 
@@ -41,7 +41,7 @@ The panel shows a saved copy of your open tasks first, then replaces it with Goo
 | `update_event`, `delete_event`, `respond_to_event` | Google Calendar MCP | high (guests or the organizer may get an email) |
 | `discord_post` | ours | high |
 
-Only these tools are shown to Gemini (allowlist in `src/lib/mcp/registry.ts`). Tools that send, label or delete email are never exposed. Our server also has `tasks_get`, which only the app uses, to name a task on an approval card. Gmail is **drafts only**: the user sends them from Gmail.
+Only these tools are shown to Gemini (allowlist in `src/lib/mcp/registry.ts`). Tools that send, label or delete email are never exposed. Our server also has `tasks_get` and `tasks_same_name`, which only the app uses for approval cards: to name a task, and to find open tasks with the same name. Gmail is **drafts only**: the user sends them from Gmail.
 
 ## Tech stack
 
@@ -164,7 +164,7 @@ All variables are validated with Zod at startup (`src/lib/env.ts`); the server r
 | `npm run lint` | ESLint |
 | `npm run db:generate` / `db:migrate` / `db:studio` | Drizzle Kit |
 
-Tests cover the risk policy, approval bookkeeping, tool-result display (including untrusted output), chat history conversion, date formatting, replies that outlive the page (heartbeat, Stop, polling), the Today panel's grouping and saved tasks, the Google Calendar and Tasks readers, and our MCP server's Tasks and Discord tools (with a fake `fetch`).
+Tests cover the risk policy, approval bookkeeping, tool-result display (including untrusted output), the duplicate-task warning, chat history conversion, date formatting, replies that outlive the page (heartbeat, Stop, polling), the Today panel's grouping and saved tasks, the Google Calendar and Tasks readers, and our MCP server's Tasks and Discord tools (with a fake `fetch`).
 
 ## Security
 

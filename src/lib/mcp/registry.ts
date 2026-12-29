@@ -5,7 +5,7 @@ import type { McpSession, ServerName } from "./client";
 // Server list (hosted Calendar, hosted Gmail, ours), tool allowlist, MCP schema → Gemini functionDeclarations. Phase 3.
 // Which tools Gemini may see (allowlist) and which server each one lives on.
 // Anything not listed here (label_*, …) is never shown to Gemini, and Gemini can't call it.
-// tasks_get is left out on purpose: only the app calls it, to name a task on an approval card (target.ts).
+// tasks_get and tasks_same_name are left out on purpose: only the app calls them, for approval cards (target.ts, duplicate.ts).
 // Phase 4: write tools are listed too. They only run after policy.ts says so (agent-loop.ts asks it every time).
 const ALLOWED: Record<ServerName, string[]> = {
   calendar: [

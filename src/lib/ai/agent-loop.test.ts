@@ -118,8 +118,10 @@ describe("runAgentLoop and a mode changed mid-reply", () => {
     modelReplies(modelCalls("tasks_create", { title: "Second" }));
     const getMode = vi.fn<() => Promise<ApprovalMode>>().mockResolvedValueOnce("allow_all").mockResolvedValueOnce("ask");
     const { result, callTool } = await runLoop(["tasks_create"], getMode);
-    expect(callTool).toHaveBeenCalledOnce();
-    expect(callTool.mock.calls[0][2]).toEqual({ title: "First" });
+    expect(callTool.mock.calls.map((c) => c.slice(1, 3))).toEqual([
+      ["tasks_create", { title: "First" }],
+      ["tasks_same_name", { title: "Second" }], // only the read-only check for the second card
+    ]);
     expect(result.status).toBe("awaiting_approval");
     expect(result.toolCalls).toMatchObject([{ status: "succeeded" }, { status: "pending_approval", input: { title: "Second" } }]);
   });
@@ -190,10 +192,33 @@ describe("runAgentLoop and the item on the card", () => {
   });
 
   it("sends no item for a tool that changes none", async () => {
-    modelReplies(modelCalls("tasks_create", { title: "Test" }));
-    const { events, callTool } = await runLoop(["tasks_create"], ask);
+    modelReplies(modelCalls("create_draft", { subject: "Test" }));
+    const { events, callTool } = await runLoop(["create_draft"], ask);
     expect(events).toMatchObject([{ type: "approval-required", display: null }]);
     expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it("says when open tasks already have the new task's name, and saves that with the call", async () => {
+    modelReplies(modelCalls("tasks_create", { title: "Buy milk" }));
+    const answer = vi.fn().mockResolvedValue({ content: [], structuredContent: { count: 2, due: "2026-12-30" } });
+    const { result, events, callTool } = await runLoop(["tasks_create"], ask, undefined, answer);
+    const display = { kind: "duplicate", count: 2, due: "2026-12-30" };
+    expect(callTool.mock.calls.map((c) => c.slice(0, 3))).toEqual([["productivity", "tasks_same_name", { title: "Buy milk" }]]); // nothing created yet
+    expect(events).toMatchObject([{ type: "approval-required", summary: 'Create the task "Buy milk"', display }]);
+    expect(result.toolCalls).toMatchObject([{ status: "pending_approval", input: { title: "Buy milk" }, display }]);
+  });
+
+  it("still asks, without a warning, when that check fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    modelReplies(modelCalls("tasks_create", { title: "Buy milk" }));
+    const { result, events } = await runLoop(["tasks_create"], ask, undefined, vi.fn().mockRejectedValue(new Error("down")));
+    expect(events).toMatchObject([{ type: "approval-required", summary: 'Create the task "Buy milk"', display: null }]);
+    expect(result.status).toBe("awaiting_approval");
+  });
+
+  it.each(["smart", "allow_all"] as const)("doesn't check for the same name in %s, which shows no card", async (mode) => {
+    const { callTool } = await run("tasks_create", { title: "Buy milk" }, mode);
+    expect(callTool.mock.calls.map((c) => c[1])).toEqual(["tasks_create"]);
   });
 
   it("looks nothing up when no approval is needed", async () => {

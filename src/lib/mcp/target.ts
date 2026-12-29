@@ -65,12 +65,18 @@ export async function findTarget(
   tool: string,
   input: Record<string, unknown>,
   signal: AbortSignal,
-  limitMs = LOOKUP_MS,
+  limitMs?: number,
 ): Promise<Target | null> {
   const item = ITEMS.get(tool);
   if (!item) return null;
   const lookup = lookupFor(item, input);
-  if (!session || !lookup || signal.aborted) return notFound(item);
+  return lookup ? toTarget(item, await lookUp(session, lookup, signal, limitMs)) : notFound(item);
+}
+
+/** The output of one read-only call made before a card is shown (also for duplicate.ts). Never throws:
+ *  null = it failed, was stopped, or took longer than limitMs. */
+export async function lookUp(session: McpSession | null, lookup: Lookup, signal: AbortSignal, limitMs = LOOKUP_MS): Promise<unknown> {
+  if (!session || signal.aborted) return null;
 
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(new Error("no answer in time")), limitMs);
@@ -80,10 +86,10 @@ export async function findTarget(
   try {
     const result = await Promise.race([session.callTool(lookup.server, lookup.tool, lookup.args, ended), gaveUp]);
     if (!result) throw ended.reason;
-    return toTarget(item, toolOutput(result));
+    return toolOutput(result);
   } catch (e) {
     if (!signal.aborted) console.error(`[lookup ${lookup.tool}]`, (e instanceof Error ? e.message : String(e)).slice(0, 500));
-    return notFound(item);
+    return null;
   } finally {
     clearTimeout(timer);
   }
