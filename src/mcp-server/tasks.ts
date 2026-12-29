@@ -1,10 +1,11 @@
 import "server-only";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { fetchTasks, listTasks, TASKS_URL, toTask, type GoogleTask } from "@/lib/google/tasks";
+import { countSameName } from "@/lib/google/same-name";
+import { fetchTasks, listOpenTasks, listTasks, TASKS_URL, toTask, type GoogleTask } from "@/lib/google/tasks";
 
-// Google Tasks tools via the REST API (plain fetch). Plan §9b; tasks_update, tasks_delete and tasks_get: S3.
-// Gemini sees only the tools on the registry's allowlist. tasks_get stays off it: the app uses it to name a task on an approval card.
+// Google Tasks tools via the REST API (plain fetch). Plan §9b; tasks_update, tasks_delete and tasks_get: S3; tasks_same_name: C14.
+// Gemini sees only the tools on the registry's allowlist. tasks_get and tasks_same_name stay off it: the app uses them for approval cards.
 // The URL, the fetch helper and the list reader live in src/lib/google/tasks.ts.
 
 const fail = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
@@ -138,5 +139,17 @@ export function registerTasks(server: McpServer, googleToken: string) {
       const task = (await res.json()) as GoogleTask;
       return task.deleted ? fail(NO_TASK) : ok({ task: toTask(task) });
     },
+  );
+
+  server.registerTool(
+    "tasks_same_name",
+    {
+      title: "Count tasks with a name",
+      description: "Counts the open tasks that have this name, and gives the earliest due date among them.",
+      inputSchema: { title: z.string().min(1).max(1024).describe("The name to look for.") },
+      annotations: { readOnlyHint: true },
+    },
+    // Every open task, not tasks_list's first 50. If any page fails, this throws and the SDK makes it an error result.
+    async ({ title }) => ok(countSameName(await listOpenTasks(googleToken), title)),
   );
 }

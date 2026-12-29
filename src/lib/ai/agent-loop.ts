@@ -4,6 +4,7 @@ import { INTERRUPTED } from "@/components/chat/labels";
 import type { toolCall } from "../db/schema";
 import type { McpSession } from "../mcp/client";
 import { summarizeCall, toDisplay } from "../mcp/display";
+import { findDuplicate } from "../mcp/duplicate";
 import { classifyRisk, needsApproval, type ApprovalMode } from "../mcp/policy";
 import { serverOf } from "../mcp/registry";
 import { findTarget } from "../mcp/target";
@@ -111,7 +112,10 @@ export async function runAgentLoop(args: LoopArgs): Promise<TurnResult> {
     const known = tools.some((t) => t.name === tool); // unknown tools fail in executeTool, no card for them
     if (known && risk !== "read_only" && needsApproval(mode, risk, tool)) {
       record.status = "pending_approval";
-      const display = await findTarget(ctx.session, tool, input, signal); // the card names the item, not just its id
+      const display =
+        tool === "tasks_create"
+          ? await findDuplicate(ctx.session, input, signal) // the card warns if an open task has this name
+          : await findTarget(ctx.session, tool, input, signal); // the card names the item, not just its id
       record.display = display; // saved with the call, so the card survives a reload
       send({ type: "approval-required", toolCallId: record.id!, tool, risk, summary: summarizeCall(tool, input, display), input, display });
       response = pendingResponse(record.id!);

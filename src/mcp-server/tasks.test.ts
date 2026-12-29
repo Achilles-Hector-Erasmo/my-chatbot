@@ -33,12 +33,13 @@ afterEach(async () => {
 });
 
 describe("our Tasks MCP server", () => {
-  it("lists all its tools, and only tasks_list and tasks_get are read-only", async () => {
+  it("lists all its tools, and only the ones that change nothing are read-only", async () => {
     const { tools } = await client.listTools();
     const readOnly = Object.fromEntries(tools.map((t) => [t.name, t.annotations?.readOnlyHint]));
     expect(readOnly).toEqual({
       tasks_list: true,
       tasks_get: true,
+      tasks_same_name: true,
       tasks_create: false,
       tasks_complete: false,
       tasks_update: false,
@@ -142,6 +143,25 @@ describe("our Tasks MCP server", () => {
     const result = await client.callTool({ name: "tasks_get", arguments: { taskId: "t1" } });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("No task with that id");
+  });
+
+  it("tasks_same_name counts over every page, and returns no task names", async () => {
+    googleReplies(200, { items: [{ id: "t1", title: "Other", status: "needsAction" }], nextPageToken: "p2" });
+    googleReplies(200, { items: [{ id: "t2", title: "finish  readme", due: "2026-12-30T00:00:00.000Z", status: "needsAction" }] });
+
+    const result = await client.callTool({ name: "tasks_same_name", arguments: { title: "Finish README" } });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.structuredContent).toEqual({ count: 1, due: "2026-12-30" });
+    expect(result.content).toEqual([{ type: "text", text: '{"count":1,"due":"2026-12-30"}' }]);
+  });
+
+  it("tasks_same_name fails when a page fails: half a list could miss the task", async () => {
+    googleReplies(200, { items: [{ id: "t1", title: "Finish README", status: "needsAction" }], nextPageToken: "p2" });
+    googleReplies(503);
+    const result = await client.callTool({ name: "tasks_same_name", arguments: { title: "Finish README" } });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("HTTP 503");
   });
 
   describe.each([

@@ -15,7 +15,7 @@ export type StreamEvent =
       risk: "low" | "high";
       summary: string;
       input: unknown;
-      display: ToolDisplay | null; // the item it changes, if the tool changes one
+      display: ToolDisplay | null; // "target" or "duplicate", if there is one
     }
   | { type: "model-fallback"; from: string; to: string } // from: gemini-3.8-flash to: gemini-3.6-flash
   | { type: "model-waiting" } // no model answered yet, and they are being asked again (C12)
@@ -34,4 +34,6 @@ export type ToolDisplay =
   | { kind: "tasks"; items: { id: string; title: string; due?: string; status: string }[] }
   | { kind: "discord-posted"; channel: string; messageId: string; timestamp: string }
   // The existing item a call changes. title null = it couldn't be looked up. series = a whole recurring event.
-  | { kind: "target"; item: "event" | "task"; title: string | null; when?: string; series?: boolean };
+  | { kind: "target"; item: "event" | "task"; title: string | null; when?: string; series?: boolean }
+  // Open tasks that already have the name of the task a call would create. due = the earliest. Only for the approval card.
+  | { kind: "duplicate"; count: number; due?: string };

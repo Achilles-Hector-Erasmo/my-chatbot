@@ -6,10 +6,10 @@ import { loadTools, serverOf } from "./registry";
 const LISTED: Record<ServerName, string[]> = {
   calendar: ["list_events", "update_event", "delete_event", "respond_to_event", "made_up_calendar_tool"],
   gmail: ["search_threads", "label_thread", "send_message"],
-  productivity: ["tasks_list", "tasks_update", "tasks_delete", "tasks_get", "made_up_task_tool"],
+  productivity: ["tasks_list", "tasks_update", "tasks_delete", "tasks_get", "tasks_same_name", "made_up_task_tool"],
 };
 
-it("offers Gemini the allowed tools only: the edit tools are in, tasks_get and unknown ones are not", async () => {
+it("offers Gemini the allowed tools only: the edit tools are in, the app's own lookups and unknown ones are not", async () => {
   const listTools = vi.fn(async (server: ServerName) => LISTED[server].map((name) => ({ name, inputSchema: { type: "object" } })));
   const tools = await loadTools({ listTools } as unknown as McpSession);
   expect(tools.map((t) => t.name).sort()).toEqual(
@@ -17,8 +17,9 @@ it("offers Gemini the allowed tools only: the edit tools are in, tasks_get and u
   );
 });
 
-it("knows the server of each edit tool, and none for tasks_get", () => {
+it("knows the server of each edit tool, and none for the app's own lookups", () => {
   for (const tool of ["update_event", "delete_event", "respond_to_event"]) expect(serverOf(tool)).toBe("calendar");
   for (const tool of ["tasks_update", "tasks_delete"]) expect(serverOf(tool)).toBe("productivity");
-  expect(serverOf("tasks_get")).toBeUndefined(); // so executeTool refuses it, even if the model makes the name up
+  // So executeTool refuses them, even if the model makes the name up.
+  for (const tool of ["tasks_get", "tasks_same_name"]) expect(serverOf(tool)).toBeUndefined();
 });
