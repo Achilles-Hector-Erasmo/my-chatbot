@@ -4,6 +4,5 @@ const DRAFT = "draft-";
 export const draftId = () => `${DRAFT}${crypto.randomUUID()}`;
 
 /** The message a new question follows: the last one the server knows by this id. null = none, so the question comes first.
- *  A question sent from this page keeps its draft id, but the reply after it gets its real one. If there is no such
- *  reply, the question was never saved. */
+ *  A draft id that stays means the server never saved that message. */
 export const lastSavedId = (messages: { id: string }[]) => messages.findLast((m) => !m.id.startsWith(DRAFT))?.id ?? null;

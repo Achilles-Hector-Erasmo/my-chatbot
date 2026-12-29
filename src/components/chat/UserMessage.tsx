@@ -1,37 +1,75 @@
 "use client";
 // One question of the user: the bubble, and a pencil that turns it into a text box (M2). Sending makes a second version.
+// With more than one version, ‹ 1/2 › below the bubble switches between them.
 // Mouse: the pencil shows on hover or focus. Touch: always shown, 44 px. Hidden while a reply is running.
-import { useState } from "react";
-import { PencilIcon } from "@/components/ui/icons";
+import { useState, type ReactNode } from "react";
+import { NextIcon, PencilIcon, PreviousIcon } from "@/components/ui/icons";
 import { MESSAGE_BOX_ID } from "./Composer";
 
 type Props = {
+  id: string;
   text: string;
-  busy: boolean; // a reply is running: press Stop first
+  versions?: string[]; // ids of all versions, oldest first, this one included
+  busy: boolean; // a reply is running (press Stop first), or another version is loading
   acted: boolean; // an action may have run since this question, and an edit won't undo it
   onEdit: (text: string) => void;
+  onShowVersion: (id: string) => void;
 };
 
-export function UserMessage({ text, busy, acted, onEdit }: Props) {
+export function UserMessage({ id, text, versions = [], busy, acted, onEdit, onShowVersion }: Props) {
   const [mode, setMode] = useState<"shown" | "editing" | "closed">("shown"); // closed: shown again, and the pencil gets the focus back
 
   if (mode === "editing") {
     return <EditBox text={text} busy={busy} acted={acted} onSend={onEdit} onClose={() => setMode("closed")} />;
   }
   return (
-    <div className="group flex max-w-[80%] items-start gap-1 self-end">
+    <div className="group flex max-w-[80%] flex-col items-end self-end">
+      <div className="flex max-w-full items-start gap-1">
+        <button
+          type="button"
+          disabled={busy}
+          autoFocus={mode === "closed"}
+          onClick={() => setMode("editing")}
+          aria-label="Edit message"
+          title="Edit"
+          className="mt-1 grid size-8 shrink-0 place-items-center rounded-md text-muted hover:text-ink disabled:invisible pointer-coarse:mt-0 pointer-coarse:size-11 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-visible:opacity-100"
+        >
+          <PencilIcon className="size-4" />
+        </button>
+        <div className="min-w-0 whitespace-pre-wrap wrap-anywhere rounded-2xl bg-hairline px-4 py-2">{text}</div>
+      </div>
+      {versions.length > 1 && <VersionSwitch id={id} versions={versions} busy={busy} onShow={onShowVersion} />}
+    </div>
+  );
+}
+
+type SwitchProps = { id: string; versions: string[]; busy: boolean; onShow: (id: string) => void };
+
+function VersionSwitch({ id, versions, busy, onShow }: SwitchProps) {
+  const at = versions.indexOf(id);
+  const arrow = (label: string, target: string | undefined, icon: ReactNode) => {
+    const off = busy || !target;
+    return (
+      // aria-disabled, not disabled: at the last version the pressed arrow turns off, and a disabled button would lose the focus.
       <button
         type="button"
-        disabled={busy}
-        autoFocus={mode === "closed"}
-        onClick={() => setMode("editing")}
-        aria-label="Edit message"
-        title="Edit"
-        className="mt-1 grid size-8 shrink-0 place-items-center rounded-md text-muted hover:text-ink disabled:invisible pointer-coarse:mt-0 pointer-coarse:size-11 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-visible:opacity-100"
+        aria-disabled={off}
+        onClick={() => !off && onShow(target)}
+        aria-label={label}
+        title={label}
+        className="grid size-8 place-items-center rounded-md hover:text-ink aria-disabled:cursor-default aria-disabled:text-muted aria-disabled:opacity-40 pointer-coarse:size-11"
       >
-        <PencilIcon className="size-4" />
+        {icon}
       </button>
-      <div className="min-w-0 whitespace-pre-wrap wrap-anywhere rounded-2xl bg-hairline px-4 py-2">{text}</div>
+    );
+  };
+  return (
+    <div role="group" aria-label={`Version ${at + 1} of ${versions.length}`} className="flex items-center text-xs text-muted">
+      {arrow("Previous version", versions[at - 1], <PreviousIcon className="size-4" />)}
+      <span aria-hidden className="tabular-nums">
+        {at + 1}/{versions.length}
+      </span>
+      {arrow("Next version", versions[at + 1], <NextIcon className="size-4" />)}
     </div>
   );
 }

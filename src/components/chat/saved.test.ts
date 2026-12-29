@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { INTERRUPTED } from "./labels";
-import { savedStatus, toChatMessage, type MessageRow, type ToolCallRow } from "./saved";
+import { savedStatus, toChatMessage, toChatMessages, type MessageRow, type ToolCallRow } from "./saved";
 import { CUT_OFF, CUT_OFF_ACTED, NO_ANSWER } from "./status";
 
 const reply: MessageRow = {
@@ -81,5 +81,24 @@ describe("why a saved reply was cut off", () => {
   it("no reason for a reply that is running, finished, or was stopped by the user", () => {
     for (const row of [{ status: "streaming", alive: true }, { status: "complete" }, { stopRequested: true }] as Partial<MessageRow>[])
       expect(why(row)).toBeUndefined();
+  });
+});
+
+describe("toChatMessages", () => {
+  const row = (id: string, parentId: string | null): MessageRow => ({
+    ...reply, id, parentId, content: id, status: "complete", role: id.startsWith("q") ? "user" : "assistant",
+  });
+  const show = (rows: MessageRow[], leaf: string | null) => toChatMessages(rows, [], leaf).map((m) => [m.id, m.versions]);
+
+  it("shows one version, and gives only the edited question its versions", () => {
+    const rows = [row("q1", null), row("a1", "q1"), row("q2", "a1"), row("a2", "q2"), row("q2b", "a1"), row("a2b", "q2b")];
+    const versions = ["q2", "q2b"];
+    expect(show(rows, "a2b")).toEqual([["q1", undefined], ["a1", undefined], ["q2b", versions], ["a2b", undefined]]);
+    expect(show(rows, "a2")).toEqual([["q1", undefined], ["a1", undefined], ["q2", versions], ["a2", undefined]]);
+  });
+
+  it("shows a chat from before M2 whole: its questions aren't versions of each other", () => {
+    const rows = [row("q1", null), row("a1", null), row("q2", null), row("a2", null)];
+    expect(show(rows, null)).toEqual([["q1", undefined], ["a1", undefined], ["q2", undefined], ["a2", undefined]]);
   });
 });

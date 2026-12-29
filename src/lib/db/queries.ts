@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray, lt, notExists, sql } from "drizzle-orm";
 import { resolvePending } from "../ai/pending";
 import type { Beat } from "../ai/keep-alive";
-import { activeLine, lineTo } from "../branches";
+import { activeLine, lineTo, newestEnd, versionsOf } from "../branches";
 import { db } from "./index";
 import { isAlreadyAsked, isEmptyReply } from "../stream/retry";
 import { compareTasks, type SavedTask } from "../today/sync";
@@ -94,8 +94,8 @@ const TITLE_CHARS = 60; // a new chat is named after its first message
 const createdAt = sql`clock_timestamp()`;
 
 async function saveQuestion(tx: Tx, conversationId: string, text: string, parentId: string | null) {
-  const question = { id: crypto.randomUUID(), role: "user" as const, content: text, parts: null };
-  await tx.insert(message).values({ ...question, conversationId, parentId, createdAt });
+  const question = { id: crypto.randomUUID(), parentId, role: "user" as const, content: text, parts: null };
+  await tx.insert(message).values({ ...question, conversationId, createdAt });
   return question;
 }
 
@@ -119,7 +119,7 @@ export async function startChat({ userId, text, assistantId, approvalMode }: Sta
       .returning();
     const question = await saveQuestion(tx, convo.id, text, null);
     await saveEmptyReply(tx, convo.id, assistantId, question.id);
-    return { convo, history: [question] };
+    return { convo, begun: { history: [question], question: { id: question.id, versions: [question.id] } } };
   });
 }
 
@@ -136,7 +136,8 @@ async function linkMessages(tx: Tx, conversationId: string) {
 type StartTurn = { conversationId: string; text: string; assistantId: string; parentId?: string | null; retry?: boolean };
 
 /**
- * Begins a turn in an existing chat: saves the user's message and an empty reply with status "streaming", and returns the history for Gemini.
+ * Begins a turn in an existing chat: saves the user's message and an empty reply with status "streaming".
+ * Returns the history for Gemini, and the question with the ids of all its versions, for the browser.
  * parentId: the message the new one follows, so the history is only the version that leads there (M2). null = a new first message.
  * Without it, the new one follows the version on screen. Either way, the new reply is on screen from now on.
  * "running" = a reply is still running in this conversation, in any version. "gone" = parentId isn't in this conversation.
@@ -178,12 +179,40 @@ export async function startTurn({ conversationId, text, assistantId, parentId, r
       }
     }
 
-    const history = line.map((r) => ({ id: r.id, role: r.role, content: r.content, parts: r.parts }));
-    const end = () => history.at(-1)?.id ?? null;
-    if (!retry || !isAlreadyAsked(line, text)) history.push(await saveQuestion(tx, conversationId, text, end()));
-    await saveEmptyReply(tx, conversationId, assistantId, end());
+    const asked = retry && isAlreadyAsked(line, text) ? line.findLast((r) => r.role === "user") : undefined;
+    const question = asked ?? (await saveQuestion(tx, conversationId, text, line.at(-1)?.id ?? null));
+    const history = (asked ? line : [...line, question]).map((r) => ({ id: r.id, role: r.role, content: r.content, parts: r.parts }));
+    await saveEmptyReply(tx, conversationId, assistantId, history.at(-1)?.id ?? null);
     await tx.update(conversation).set({ activeLeafId: assistantId }).where(eq(conversation.id, conversationId));
-    return history;
+    return { history, question: { id: question.id, versions: versionsOf(asked ? rows : [...rows, question], question.id) } };
+  });
+}
+
+/**
+ * Puts another version of a question on screen, down to its newest message (M2). Returns all messages and the new active leaf.
+ * "running" = a reply is still running in this conversation. "gone" = it has no such question, or no versions at all yet (a chat
+ * from before M2). Then nothing changes. The conversation row is locked, so a message sent at the same moment comes before or after.
+ * Only call after getConversation() confirmed ownership.
+ */
+export async function showVersion(conversationId: string, questionId: string) {
+  return db.transaction(async (tx) => {
+    const [convo] = await tx
+      .select({ activeLeafId: conversation.activeLeafId })
+      .from(conversation)
+      .where(eq(conversation.id, conversationId))
+      .for("no key update");
+    const rows = await tx
+      .select(messageFields)
+      .from(message)
+      .where(eq(message.conversationId, conversationId))
+      .orderBy(asc(message.createdAt));
+    if (rows.some((r) => r.status === "streaming" && r.alive)) return "running" as const;
+    if (!convo?.activeLeafId || !versionsOf(rows, questionId).length) return "gone" as const;
+
+    const activeLeafId = newestEnd(rows, questionId);
+    // Keeps updatedAt (the schema would set it to now), so looking at a version doesn't move the chat up in the sidebar.
+    await tx.update(conversation).set({ activeLeafId, updatedAt: sql`${conversation.updatedAt}` }).where(eq(conversation.id, conversationId));
+    return { rows, activeLeafId };
   });
 }
 

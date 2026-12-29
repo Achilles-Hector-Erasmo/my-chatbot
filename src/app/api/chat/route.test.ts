@@ -25,6 +25,7 @@ vi.mock("@/lib/db/queries", () => ({
 
 const CHAT = "11111111-1111-4111-8111-111111111111";
 const PARENT = "33333333-3333-4333-8333-333333333333";
+const QUESTION = { id: "q2", versions: ["q1", "q2"] };
 const chat = (approvalMode: string) => ({ id: CHAT, title: "Test", approvalMode }) as never;
 
 function post(signal?: AbortSignal, extra = {}) {
@@ -38,7 +39,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   close.mockReset().mockResolvedValue(undefined);
   vi.mocked(getConversation).mockReset().mockResolvedValue(chat("allow_all"));
-  vi.mocked(startTurn).mockResolvedValue([]);
+  vi.mocked(startTurn).mockResolvedValue({ history: [], question: QUESTION });
   vi.mocked(runAgentLoop).mockResolvedValue({ status: "complete", parts: [], text: "Hello", model: "fake", toolCalls: [] });
 });
 
@@ -63,9 +64,9 @@ describe("POST /api/chat and the saved reply", () => {
     expect(finishTurn).toHaveBeenCalledWith(expect.objectContaining({ id: assistantId, content: "Hello", status: "complete" }), []);
   });
 
-  it("sends the reply's id first, so it can be stopped from the start", async () => {
+  it("sends the reply's id first, so it can be stopped from the start, with the question and its versions", async () => {
     const first = JSON.parse((await send()).split("\n")[0]);
-    expect(first).toEqual({ type: "start", messageId: vi.mocked(startTurn).mock.calls[0][0].assistantId });
+    expect(first).toEqual({ type: "start", messageId: vi.mocked(startTurn).mock.calls[0][0].assistantId, question: QUESTION });
   });
 
   it("refuses a message while a reply is still running", async () => {
@@ -112,7 +113,7 @@ describe("POST /api/chat and a new chat", () => {
     const body = JSON.stringify({ text: "Hi", approvalMode: "smart", ...extra });
     return POST(new Request("http://localhost/api/chat", { method: "POST", body }));
   };
-  beforeEach(() => void vi.mocked(startChat).mockReset().mockResolvedValue({ convo: chat("smart"), history: [] }));
+  beforeEach(() => void vi.mocked(startChat).mockReset().mockResolvedValue({ convo: chat("smart"), begun: { history: [], question: QUESTION } }));
 
   it("saves the chat and its first message in one step, and tells the browser the chat's id", async () => {
     const events = (await (await first()).text()).trim().split("\n").map((line) => JSON.parse(line));

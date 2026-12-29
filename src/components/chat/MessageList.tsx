@@ -16,15 +16,18 @@ export type ChatMessage = {
   content: string;
   status: "complete" | "interrupted" | "awaiting_approval" | "streaming" | "cut_off"; // cut_off: browser only, never stored as a status
   tools?: ToolItem[];
+  versions?: string[]; // only a question that was edited: the ids of all its versions, oldest first
   cutOff?: string; // only from the database: why a cut-off reply ended, for the error with Retry
 };
 
 type Props = {
   messages: ChatMessage[];
-  busy: boolean; // a reply is streaming: approval buttons wait until it's done
+  busy: boolean; // a reply is streaming, or another version is loading: approval buttons wait until it's done
   onDecide: (messageId: string, toolCallId: string, decision: Decision) => void;
   onSuggest: (text: string) => void;
   onEdit: (messageId: string, text: string) => void; // a new version of this question
+  onShowVersion: (messageId: string) => void;
+  switches: number; // how often another version was put on screen
   active?: { id: string; status: string }; // the message being streamed + its status line
   emptyState?: ReactNode;
 };
@@ -33,15 +36,21 @@ const NEAR_BOTTOM_PX = 80;
 
 const SUGGESTIONS = ["List my tasks", "What's on my calendar this week?"];
 
-export function MessageList({ messages, busy, onDecide, onSuggest, onEdit, active, emptyState }: Props) {
+export function MessageList({ messages, busy, onDecide, onSuggest, onEdit, onShowVersion, switches, active, emptyState }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
   const countRef = useRef(messages.length);
+  const switchesRef = useRef(switches);
   useEffect(() => {
+    if (switches !== switchesRef.current) {
+      switchesRef.current = switches;
+      countRef.current = messages.length;
+      return; // another version: the question stays where it is, so the arrows stay under the pointer
+    }
     const changed = messages.length !== countRef.current; // the user just sent or edited something: always show it
     countRef.current = messages.length;
     if (changed || atBottomRef.current) endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages, active?.status]);
+  }, [messages, active?.status, switches]);
 
   if (messages.length === 0) {
     return (
@@ -82,11 +91,14 @@ export function MessageList({ messages, busy, onDecide, onSuggest, onEdit, activ
         {messages.map((m, i) =>
           m.role === "user" ? (
             <UserMessage
-              key={m.id}
+              key={m.versions?.[0] ?? m.id} // the same for every version, so the pressed arrow keeps the focus
+              id={m.id}
               text={m.content}
+              versions={m.versions}
               busy={busy}
               acted={mayHaveActed(messages.slice(i).flatMap((later) => later.tools ?? []))}
               onEdit={(text) => onEdit(m.id, text)}
+              onShowVersion={onShowVersion}
             />
           ) : (
             <div key={m.id} className="max-w-[80%] min-w-0 self-start">

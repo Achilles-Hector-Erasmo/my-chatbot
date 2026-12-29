@@ -25,13 +25,9 @@ import { createMcpSession } from "@/lib/mcp/client";
 import { loadTools } from "@/lib/mcp/registry";
 import { getUser } from "@/lib/session";
 import { collectText, NDJSON_HEADERS, ndjsonStream } from "@/lib/stream/encode";
+import { REFUSED } from "@/lib/stream/refused";
 
 export const maxDuration = 300; // the most Vercel's free plan allows (needs Fluid Compute). keepAlive ends the turn before it
-
-const REFUSED = {
-  running: "A reply is still running. Wait or press Stop.",
-  gone: "This chat has changed. Reload the page.",
-};
 
 const Body = z
   .object({
@@ -60,16 +56,17 @@ export async function POST(request: Request) {
 
   const googleToken = await getGoogleToken(user.id); // before anything is saved: if this fails, nothing is left behind
   const assistantId = crypto.randomUUID();
-  const { convo, history } = existing
-    ? { convo: existing, history: await startTurn({ conversationId: existing.id, text, assistantId, parentId, retry }) }
+  const { convo, begun } = existing
+    ? { convo: existing, begun: await startTurn({ conversationId: existing.id, text, assistantId, parentId, retry }) }
     : await startChat({ userId: user.id, text, assistantId, approvalMode: mode });
-  if (typeof history === "string") return Response.json({ error: REFUSED[history] }, { status: 409 });
+  if (typeof begun === "string") return Response.json({ error: REFUSED[begun] }, { status: 409 });
+  const { history, question } = begun;
   const { id, title } = convo;
 
   const body = ndjsonStream(async (write) => {
     const { send, soFar } = collectText(write);
     const turn = keepAlive({ beat: () => renewTurn(assistantId, soFar()), startedAt });
-    send({ type: "start", messageId: assistantId });
+    send({ type: "start", messageId: assistantId, question });
     if (!existing) send({ type: "conversation", id, title });
     if (!googleToken) send({ type: "reconnect-google" }); // chat still works, just without tools
 
