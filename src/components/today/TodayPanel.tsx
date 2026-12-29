@@ -1,62 +1,124 @@
 // The home screen of an empty chat: what's overdue, due today and coming up. Reads Google directly, so it works when Gemini is down.
+// Saved tasks show at once and are replaced when Google answers (S1). Events always come from Google.
 // Async server component; render it inside <Suspense> (Cache Components: the session is request data).
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
+import { after, connection } from "next/server";
 import { EventList } from "@/components/chat/cards/EventList";
 import { TaskList } from "@/components/chat/cards/TaskList";
+import { getSavedTasks, saveTasks } from "@/lib/db/queries";
 import { getGoogleToken } from "@/lib/google";
 import { listEvents } from "@/lib/google/calendar";
-import { listTasks } from "@/lib/google/tasks";
+import { listOpenTasks } from "@/lib/google/tasks";
 import { todayIn } from "@/lib/push/digest";
 import { requireUser } from "@/lib/session";
-import { addDays, endOfUpcoming, groupTasks, UPCOMING_DAYS } from "@/lib/today/agenda";
+import type { ToolDisplay } from "@/lib/stream/types";
+import { endOfUpcoming, groupTasks, UPCOMING_DAYS } from "@/lib/today/agenda";
+import { savedNote, whyNoList, type NoList } from "@/lib/today/sync";
 
-type Tasks = Awaited<ReturnType<typeof listTasks>>;
+type Tasks = Extract<ToolDisplay, { kind: "tasks" }>["items"];
 type Events = Awaited<ReturnType<typeof listEvents>>;
 
 export async function TodayPanel() {
+  await connection(); // after each page load, Next prerenders the page once more for later clicks: no queries or Google calls for that
   const user = await requireUser();
-  const token = await getGoogleToken(user.id);
-  if (!token) return <ConnectGoogle />;
+  // Without a copy the panel still works: it waits for Google.
+  const copy = await getSavedTasks(user.id).catch((e) => logDbError("reading the saved tasks", e));
 
+  // Started, not awaited: the saved tasks show while these run. They never reject.
   const now = new Date();
   const today = todayIn(now);
-  // allSettled: if one of the two fails, the other list still shows.
-  const [tasks, events] = await Promise.allSettled([
-    listTasks(token, { limit: 100, dueMax: addDays(today, UPCOMING_DAYS + 1) }), // groupTasks makes the exact cut
-    listEvents(token, now, endOfUpcoming(today)),
-  ]);
+  const token = getGoogleToken(user.id);
+  const tasks = askGoogle(token, listOpenTasks);
+  const events = askGoogle(token, (t) => listEvents(t, now, endOfUpcoming(today)));
 
-  const errors = [tasks, events].flatMap((r) => (r.status === "rejected" ? [String(r.reason)] : []));
-  for (const error of errors) console.error("[today]", error);
-  if (errors.some((e) => e.includes("HTTP 401"))) return <ConnectGoogle />; // access was removed in the Google account
+  if (copy) {
+    after(async () => {
+      const fresh = await tasks;
+      if (typeof fresh !== "string") await saveTasks(user.id, fresh, copy.now).catch((e) => logDbError("saving the tasks", e));
+    });
+  }
 
+  if (!copy?.syncedAt) {
+    const [freshTasks, freshEvents] = await Promise.all([tasks, events]);
+    if (freshTasks === "expired" || freshEvents === "expired") return <ConnectGoogle />;
+    return (
+      <Columns>
+        <TasksCard today={today} tasks={freshTasks === "failed" ? null : freshTasks} />
+        <EventsCard events={freshEvents} />
+      </Columns>
+    );
+  }
+
+  const saved = copy.tasks.map((t) => ({ ...t, status: "needsAction" })); // the copy holds open tasks only
   return (
-    <Agenda
-      today={today}
-      tasks={tasks.status === "fulfilled" ? tasks.value : null}
-      events={events.status === "fulfilled" ? events.value : null}
-    />
+    <Columns>
+      <Suspense fallback={<TasksCard today={today} tasks={saved} updating />}>
+        <FreshTasks today={today} tasks={tasks} saved={saved} syncedAt={copy.syncedAt} now={copy.now} />
+      </Suspense>
+      <Suspense fallback={<SkeletonCard title="Events" />}>
+        <FreshEvents events={events} />
+      </Suspense>
+    </Columns>
   );
 }
 
-/** Two short lists, tasks first. null = that list couldn't be loaded. */
-export function Agenda({ today, tasks, events }: { today: string; tasks: Tasks | null; events: Events | null }) {
+/** Google's list, or why there is none. */
+async function askGoogle<T>(token: Promise<string | null>, list: (token: string) => Promise<T>): Promise<T | NoList> {
+  try {
+    const t = await token;
+    return t ? await list(t) : "expired";
+  } catch (e) {
+    console.error("[today]", String(e));
+    return whyNoList(e);
+  }
+}
+
+/** Only the database's own message: Drizzle's error also holds the values, and those are the user's task titles. */
+function logDbError(doing: string, e: unknown): null {
+  console.error(`[today] ${doing}:`, e instanceof Error && e.cause instanceof Error ? e.cause.message : "failed");
+  return null;
+}
+
+type FreshTasksProps = { today: string; tasks: Promise<Tasks | NoList>; saved: Tasks; syncedAt: Date; now: Date };
+
+async function FreshTasks({ today, tasks, saved, syncedAt, now }: FreshTasksProps) {
+  const fresh = await tasks;
+  if (typeof fresh === "string") return <TasksCard today={today} tasks={saved} note={savedNote(fresh, syncedAt, now)} />;
+  return <TasksCard today={today} tasks={fresh} />;
+}
+
+async function FreshEvents({ events }: { events: Promise<Events | NoList> }) {
+  return <EventsCard events={await events} />;
+}
+
+type TasksCardProps = { today: string; tasks: Tasks | null; updating?: boolean; note?: string };
+
+/** tasks null = they couldn't be loaded, and there is no copy. */
+function TasksCard({ today, tasks, updating, note }: TasksCardProps) {
   return (
-    <Columns>
-      <Card title="Tasks">{tasks ? <TaskGroups today={today} tasks={tasks} /> : <Failed what="tasks" />}</Card>
-      <Card title="Events">
-        {!events ? (
-          <Failed what="events" />
-        ) : events.length === 0 ? (
-          <p className="text-muted">No events in the next {UPCOMING_DAYS} days.</p>
-        ) : (
-          <Group title={`Next ${UPCOMING_DAYS} days`}>
-            {/* No links: clicking an item does nothing here (the cards in the chat do link to Google Calendar) */}
-            <EventList kind="events" items={events.map((e) => ({ ...e, link: undefined }))} />
-          </Group>
-        )}
-      </Card>
-    </Columns>
+    <Card title="Tasks" aside={updating && "Updating…"}>
+      {note && <p className="text-xs text-muted">{note}</p>}
+      {tasks ? <TaskGroups today={today} tasks={tasks} /> : <Failed what="tasks" />}
+    </Card>
+  );
+}
+
+function EventsCard({ events }: { events: Events | NoList }) {
+  return (
+    <Card title="Events">
+      {events === "expired" ? (
+        <p className="text-muted">Sign in again to see your events.</p>
+      ) : events === "failed" ? (
+        <Failed what="events" />
+      ) : events.length === 0 ? (
+        <p className="text-muted">No events in the next {UPCOMING_DAYS} days.</p>
+      ) : (
+        <Group title={`Next ${UPCOMING_DAYS} days`}>
+          {/* No links: clicking an item does nothing here (the cards in the chat do link to Google Calendar) */}
+          <EventList kind="events" items={events.map((e) => ({ ...e, link: undefined }))} />
+        </Group>
+      )}
+    </Card>
   );
 }
 
@@ -99,25 +161,26 @@ export function ConnectGoogle() {
   );
 }
 
-/** Shown while Google answers: the same two cards, with bars instead of text. */
+/** Shown while Google answers and nothing is saved: the same two cards, with bars instead of text. */
 export function TodaySkeleton() {
   return (
-    <>
-      <p className="sr-only">Loading your tasks and events…</p>
-      <div aria-hidden="true">
-        <Columns>
-          {["Tasks", "Events"].map((title) => (
-            <Card key={title} title={title}>
-              <div className="flex flex-col gap-3 motion-safe:animate-pulse">
-                {["w-1/4", "w-3/4", "w-2/3", "w-1/2"].map((width) => (
-                  <div key={width} className={`h-3 rounded bg-hairline ${width}`} />
-                ))}
-              </div>
-            </Card>
-          ))}
-        </Columns>
+    <Columns>
+      <SkeletonCard title="Tasks" />
+      <SkeletonCard title="Events" />
+    </Columns>
+  );
+}
+
+function SkeletonCard({ title }: { title: string }) {
+  return (
+    <Card title={title}>
+      <p className="sr-only">Loading…</p>
+      <div aria-hidden="true" className="flex flex-col gap-3 motion-safe:animate-pulse">
+        {["w-1/4", "w-3/4", "w-2/3", "w-1/2"].map((width) => (
+          <div key={width} className={`h-3 rounded bg-hairline ${width}`} />
+        ))}
       </div>
-    </>
+    </Card>
   );
 }
 
@@ -126,10 +189,14 @@ function Columns({ children }: { children: ReactNode }) {
 }
 
 // min-h: a short list takes as much room as the skeleton, so the usual case doesn't jump.
-function Card({ title, children }: { title: string; children: ReactNode }) {
+// aside: a word on the heading's own line, so it can come and go without moving the list.
+function Card({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <section className="flex min-h-40 min-w-0 flex-col gap-3 rounded-xl border bg-surface p-4 text-sm wrap-anywhere">
-      <h2 className="font-semibold">{title}</h2>
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="font-semibold">{title}</h2>
+        {aside && <p className="text-xs text-muted">{aside}</p>}
+      </div>
       {children}
     </section>
   );

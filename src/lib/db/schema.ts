@@ -1,4 +1,4 @@
-import { pgTable, pgEnum, text, uuid, jsonb, timestamp, index } from "drizzle-orm/pg-core";
+import { pgTable, pgEnum, text, uuid, jsonb, timestamp, date, index, primaryKey } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
 import type { Part } from "@google/genai";
 import type { ToolDisplay } from "../stream/types";
@@ -61,3 +61,23 @@ export const toolCall = pgTable(
     },
     (t) => [index("tool_call_message_idx").on(t.messageId)],
 );
+
+// A copy of the user's open Google Tasks (main list), so the home screen still has them when Google doesn't answer.
+// Google stays the source of truth: only the sync writes these two tables, never the assistant's tools.
+export const task = pgTable(
+    "task",
+    {
+     userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+     googleId: text("google_id").notNull(),
+     title: text("title").notNull(),
+     due: date("due"), // YYYY-MM-DD; Google stores no time. null = no due date
+     createdAt: createdAt(), // when it was first copied, not when it was made in Google
+    },
+    (t) => [primaryKey({ columns: [t.userId, t.googleId] })],
+);
+
+// How old the copy is. Its own table, because a user with no open tasks has no task rows.
+export const taskSync = pgTable("task_sync", {
+    userId: text("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(), // when the read from Google began
+});

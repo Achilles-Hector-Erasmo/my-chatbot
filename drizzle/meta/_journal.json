@@ -22,6 +22,13 @@
       "when": 1798437495794,
       "tag": "0002_background_replies",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798515967721,
+      "tag": "0003_own_task_data",
+      "breakpoints": true
     }
   ]
 }

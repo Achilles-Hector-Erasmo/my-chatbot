@@ -15,13 +15,14 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | 3 | S2 Today/Upcoming home screen | **Done** (PR #22) | `feat/today-screen` | No | No |
 | 4 | S3 AI edits tasks and events | **Done** (PR #23) | `feat/edit-tools` | No | Yes: `policy.ts` |
 | 5 | M1 Reply survives closing the tab | **Done** (PR #24) | `feat/background-replies` | Yes | No |
-| 6 | S1 Own task data | Planned | | Yes | No |
+| 6 | S1 Own task data | In review (PR) | `feat/own-task-data` | Yes | No |
 | 7 | M2 Edit messages, with branches | Planned | | Yes | No |
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
 | – | C10 Answers when Gemini is slow to start | **Done** (PR #25) | `fix/slow-models` | No | No |
 | – | C9 Retry keeps the same chat (bug) | **Done** (PR #26) | `fix/retry-same-chat` | No | No |
 | – | C11 + C12 Keep trying while Gemini is busy | **Done** (PR #27) | `fix/keep-trying` | No | No |
 | – | C13 Retry after a reload, with the reason | In review (PR) | `fix/retry-after-reload` | No | No |
+| – | C14 Warn about a possible duplicate task | Needs answers | | No | No |
 | – | Push reminders (daily digest) | **Shelved** | | Yes | No |
 
 Why this order: the smallest and safest first, the most visible value for students next, and the schema changes last.
@@ -53,7 +54,7 @@ Why this order: the smallest and safest first, the most visible value for studen
 - `TodayPanel.tsx` is a server component inside `<Suspense>` that reads Google directly: no Gemini call, so it works when Gemini is down. The grouping is in `src/lib/today/agenda.ts`, the Google calls in `src/lib/google/` (`tasks.ts` is shared with the MCP tools).
 - Decided (2026-12-23): "upcoming" = the next 7 days. Tasks and events, as two lists. Tasks without a due date are hidden. Clicking an item does nothing in version 1, so events have no link here. Time zone: Manila.
 - Decided: an event that has already ended today is left out; one still going on is shown.
-- Decided: the panel asks Google for up to 100 tasks, only those due by day 7. `tasks_list` still gives Gemini the first 50.
+- Decided: the panel asks Google for up to 100 tasks, only those due by day 7 (since S1: all open tasks). `tasks_list` still gives Gemini the first 50.
 - Decided: if only one of the two Google calls fails, the other list still shows. No token, or a 401 from Google, shows "Connect Google to see your tasks and events".
 - Decided: only the panel scrolls, and the chips sit right above the message box, so nothing there moves when the lists load. The cards themselves grow if a list is longer than the skeleton.
 - Later: two Google calls on every new chat. If that feels slow, cache them per user for 60 s.
@@ -135,15 +136,42 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Chats that already hold a doubled question keep it.
 
 ### S1 Own task data
-- A Neon copy of the user's Google Tasks: faster S2, a place for C3's reminder time, a change history.
-- Risk: two sources of truth. The Tasks API has no change notifications, so re-read on page load or on a schedule with `updatedMin`.
-- Open: a current copy (one row per Google task, updated in place) or an append-only change log? Duplicates: warn, don't refuse.
+- Done: Neon keeps a copy of the user's open Google Tasks. The home screen shows it at once with "Updating…", then Google's list. If Google fails or access has expired, the copy stays, with its age: "Couldn't reach Google. Saved 2 hours ago." or "Saved 3 days ago. Sign in again to update."
+- Why: in Testing mode Google access ends after 7 days, and C3's reminders run while nobody is signed in. Not for speed: it saves about 0.2 s.
+- How: each load of the home screen reads all open tasks (`listOpenTasks`, 100 per page, 15 s for all pages). After the page is sent, `saveTasks` makes the copy equal to that list in one transaction (`compareTasks` in `src/lib/today/sync.ts`).
+- Migration `0003` (applied 2026-12-29): `task` (Google id, title, due date) and `task_sync` (when the last saved read began). It only adds tables. Both are deleted with the user.
+- Not touched: `auth.ts`, `policy.ts`, `claimToolCall`, `settleToolCall`.
+- Decided (2026-12-29): a current copy of the open tasks, no change history. A completed or deleted task leaves the copy.
+- Decided: the notes are not stored. Google stays the source of truth: only the sync writes the copy, never the assistant's tools.
+- Decided: old tasks are shown when access has expired, with their age. Events aren't stored, so their card says "Sign in again to see your events."
+- Decided: a failed or partial read changes nothing. A read that began before the last saved one is skipped, by the database's clock.
+- Decided: without a copy (first visit, or the copy can't be read) the panel works as before.
+- Decided: `connection()` keeps the panel out of the extra prerender Next makes after each page load. Without it, every load ran the panel's queries twice.
+- Decided: a database error is logged without its values, because Drizzle's error text includes the task titles.
+- Tested on the production build in a real browser, with a throwaway database and a scripted Google: 14 cases, among them 230 tasks, a failing second page, Google hanging and a failed save.
+- Not tested: two real connections saving at the same moment, because the throwaway database has only one. An older read is skipped (tested). Test the waiting in C3, when a lost row would matter.
+- To confirm on the live site after the merge: the saved list shows on the second visit.
+- Limit: `getGoogleToken` gives the same answer for every failed refresh, so a short Google outage at that moment also says "Sign in again".
+- Limit: the copy is only as new as the last visit to the home screen. Only the main task list is copied.
+- Plan: docs/plans/s1-own-task-data.md. Where it differs from this card, the card is right.
+
+### C14 Warn about a possible duplicate task
+- Scope: when the assistant wants to create a task and an open task with the same name exists, the approval card says so. Split off from S1.
+- Behavior: for example "You already have an open task with this name (due Wed, Dec 30, 2026)." Approve and Reject stay as they are: warn, don't refuse.
+- Boundaries: no change to `policy.ts`. If the check fails, the card shows without a warning.
+- Done means: creating a task whose name is already on the list shows the warning, and a new name doesn't.
+- Open, with suggested answers in brackets:
+  1. What counts as the same: the same name, or a similar one? (The same name, ignoring capitals and extra spaces)
+  2. Compare with the S1 copy or ask Google? (Ask Google: the copy is only as new as the last visit to the home screen)
+  3. Allow all, and Smart for low-risk tasks, show no card. Warn there too? (No)
 
 ### M2 Edit messages, with branches (`<1/2>`)
 - `message.parent_id` (a tree) plus an active leaf per conversation. History sent to Gemini follows only the active path.
 - A branch does not undo actions that already ran (tasks, events, Discord posts); say so in the UI. Expire approvals waiting on an inactive branch.
 
 ### C3 Reminders at an exact time
+- From S1: a completed task leaves the `task` table, and comes back as a new row if it is reopened. A reminder time in that row would be lost, so decide where to keep it.
+- From S1: the copy is only updated when the user opens the home screen, so a reminder job has to check with Google first, or accept old data.
 - Facts: Google Tasks stores a due *date* only. Hobby cron runs once a day, so minute-level timing needs an outside scheduler (Upstash QStash, or a Vercel Pro cron). Google Calendar already reminds about events.
 - Open, with suggested answers in brackets:
   1. What gets reminded: tasks, events, or both? (Tasks)
