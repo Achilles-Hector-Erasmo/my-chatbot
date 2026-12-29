@@ -1,6 +1,7 @@
 // A saved message and its tool calls → what the chat shows. Used on page load and while a running reply is polled (M1).
 // Pure, so it can be tested without a browser or a database.
 import type { listMessages, listToolCalls } from "@/lib/db/queries";
+import { activeLine, versionsOf, withParents } from "@/lib/branches";
 import { summarizeCall } from "@/lib/mcp/display";
 import { savedToolState } from "./labels";
 import type { ChatMessage } from "./MessageList";
@@ -23,6 +24,16 @@ export function toChatMessage(row: MessageRow, calls: ToolCallRow[]): ChatMessag
   const tools = own.map((c) => toToolItem(c, status === "streaming"));
   const message: ChatMessage = { id: row.id, role: row.role, content: row.content, status, tools };
   return status === "cut_off" ? { ...message, cutOff: whyCutOff(row, own) } : message;
+}
+
+/** All messages of a chat → the version on screen. A question that was edited also gets the ids of its versions (M2). */
+export function toChatMessages(rows: MessageRow[], calls: ToolCallRow[], activeLeafId: string | null): ChatMessage[] {
+  const linked = withParents(rows, activeLeafId);
+  return activeLine(rows, activeLeafId).map((row) => {
+    const versions = versionsOf(linked, row.id);
+    const shown = toChatMessage(row, calls);
+    return versions.length > 1 ? { ...shown, versions } : shown;
+  });
 }
 
 /** Why a saved reply was cut off, worked out from what was saved with it (C13). */

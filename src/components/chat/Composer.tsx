@@ -3,6 +3,8 @@
 // Enter sends, Shift+Enter adds a line. While streaming, Send becomes Stop (the server ends the reply and saves what it has).
 import { useState, type ReactNode } from "react";
 
+export const MESSAGE_BOX_ID = "message-box"; // for giving it the focus (UserMessage)
+
 type Props = { streaming: boolean; stopping: boolean; onSend: (text: string) => void; onStop: () => void; leading?: ReactNode };
 
 export function Composer({ streaming, stopping, onSend, onStop, leading }: Props) {
@@ -26,6 +28,7 @@ export function Composer({ streaming, stopping, onSend, onStop, leading }: Props
       {/* The whole box shows the focus ring, so the textarea itself doesn't need one */}
       <div className="rounded-2xl border border-line bg-surface p-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent">
         <textarea
+          id={MESSAGE_BOX_ID}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

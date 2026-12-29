@@ -7,6 +7,7 @@ import { toGeminiContents } from "@/lib/ai/history";
 import { keepAlive, shownStatus } from "@/lib/ai/keep-alive";
 import { hasPending } from "@/lib/ai/pending";
 import { buildSystemPrompt } from "@/lib/ai/system-prompt";
+import { lineTo, withParents } from "@/lib/branches";
 import {
   claimToolCall,
   finishTurn,
@@ -82,8 +83,9 @@ export async function POST(request: Request, ctx: RouteContext<"/api/tool-calls/
       }
 
       // 3. Continue the paused turn: Gemini reads the results and answers (or asks for more tools).
-      const history = await listMessages(convo.id);
-      const before = history.slice(0, history.findIndex((m) => m.id === turn.id));
+      // The history is the version this turn is in, also if another one is on screen by now.
+      const messages = withParents(await listMessages(convo.id), convo.activeLeafId);
+      const before = (lineTo(messages, turn.id) ?? []).slice(0, -1);
       const result = await runAgentLoop({
         ...toolCtx,
         contents: toGeminiContents(before),

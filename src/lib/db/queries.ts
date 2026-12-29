@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray, lt, notExists, sql } from "drizzle-orm";
 import { resolvePending } from "../ai/pending";
 import type { Beat } from "../ai/keep-alive";
+import { activeLine, lineTo, newestEnd, versionsOf } from "../branches";
 import { db } from "./index";
 import { isAlreadyAsked, isEmptyReply } from "../stream/retry";
 import { compareTasks, type SavedTask } from "../today/sync";
@@ -33,6 +34,7 @@ const alive = sql<boolean>`coalesce(${message.heartbeatAt} > now() - interval '1
 
 const messageFields = {
   id: message.id,
+  parentId: message.parentId,
   role: message.role,
   content: message.content,
   parts: message.parts,
@@ -54,7 +56,7 @@ const toolCallFields = {
   error: toolCall.error,
 };
 
-/** Only call after getConversation() confirmed ownership. */
+/** Every message of a chat, in all versions: branches.ts picks the ones to show. Only call after getConversation() confirmed ownership. */
 export function listMessages(conversationId: string) {
   return db
     .select(messageFields)
@@ -91,15 +93,15 @@ const TITLE_CHARS = 60; // a new chat is named after its first message
 // clock_timestamp(): now() is the same for the whole transaction, and messages are sorted by this time.
 const createdAt = sql`clock_timestamp()`;
 
-async function saveQuestion(tx: Tx, conversationId: string, text: string) {
-  const question = { id: crypto.randomUUID(), role: "user" as const, content: text, parts: null };
+async function saveQuestion(tx: Tx, conversationId: string, text: string, parentId: string | null) {
+  const question = { id: crypto.randomUUID(), parentId, role: "user" as const, content: text, parts: null };
   await tx.insert(message).values({ ...question, conversationId, createdAt });
   return question;
 }
 
 /** The empty reply the turn will fill in. */
-async function saveEmptyReply(tx: Tx, conversationId: string, id: string) {
-  await tx.insert(message).values({ id, conversationId, role: "assistant", status: "streaming", heartbeatAt: sql`now()`, createdAt });
+async function saveEmptyReply(tx: Tx, conversationId: string, id: string, parentId: string | null) {
+  await tx.insert(message).values({ id, conversationId, parentId, role: "assistant", status: "streaming", heartbeatAt: sql`now()`, createdAt });
 }
 
 type StartChat = { userId: string; text: string; assistantId: string; approvalMode?: ApprovalModeValue };
@@ -111,51 +113,106 @@ type StartChat = { userId: string; text: string; assistantId: string; approvalMo
  */
 export async function startChat({ userId, text, assistantId, approvalMode }: StartChat) {
   return db.transaction(async (tx) => {
-    const [convo] = await tx.insert(conversation).values({ userId, title: text.slice(0, TITLE_CHARS), approvalMode }).returning();
-    const question = await saveQuestion(tx, convo.id, text);
-    await saveEmptyReply(tx, convo.id, assistantId);
-    return { convo, history: [question] };
+    const [convo] = await tx
+      .insert(conversation)
+      .values({ userId, title: text.slice(0, TITLE_CHARS), approvalMode, activeLeafId: assistantId })
+      .returning();
+    const question = await saveQuestion(tx, convo.id, text, null);
+    await saveEmptyReply(tx, convo.id, assistantId, question.id);
+    return { convo, begun: { history: [question], question: { id: question.id, versions: [question.id] } } };
   });
 }
 
-type StartTurn = { conversationId: string; text: string; assistantId: string; retry?: boolean };
+/** Gives a chat from before M2 its parents: each message follows the one saved before it. */
+async function linkMessages(tx: Tx, conversationId: string) {
+  const before = tx
+    .select({ id: message.id, parentId: sql<string | null>`lag(${message.id}) over (order by ${message.createdAt})`.as("before_id") })
+    .from(message)
+    .where(eq(message.conversationId, conversationId))
+    .as("before");
+  await tx.update(message).set({ parentId: sql`${before.parentId}` }).from(before).where(eq(message.id, before.id));
+}
+
+type StartTurn = { conversationId: string; text: string; assistantId: string; parentId?: string | null; retry?: boolean };
 
 /**
- * Begins a turn in an existing chat: saves the user's message and an empty reply with status "streaming", and returns the history for Gemini.
- * null = a reply is still running in this conversation; then nothing changes, so waiting approvals stay too.
+ * Begins a turn in an existing chat: saves the user's message and an empty reply with status "streaming".
+ * Returns the history for Gemini, and the question with the ids of all its versions, for the browser.
+ * parentId: the message the new one follows, so the history is only the version that leads there (M2). null = a new first message.
+ * Without it, the new one follows the version on screen. Either way, the new reply is on screen from now on.
+ * "running" = a reply is still running in this conversation, in any version. "gone" = parentId isn't in this conversation.
+ * Then nothing changes, so waiting approvals stay too.
  * The conversation row is locked first: of two messages sent at the same moment, the second one sees the first one's reply.
  * Only call after getConversation() confirmed ownership.
  */
-export async function startTurn({ conversationId, text, assistantId, retry }: StartTurn) {
+export async function startTurn({ conversationId, text, assistantId, parentId, retry }: StartTurn) {
   return db.transaction(async (tx) => {
-    await tx.select({ id: conversation.id }).from(conversation).where(eq(conversation.id, conversationId)).for("no key update");
+    const [convo] = await tx
+      .select({ activeLeafId: conversation.activeLeafId })
+      .from(conversation)
+      .where(eq(conversation.id, conversationId))
+      .for("no key update");
+    const activeLeafId = convo?.activeLeafId ?? null;
+    if (activeLeafId === null) await linkMessages(tx, conversationId);
     const rows = await tx
       .select(messageFields)
       .from(message)
       .where(eq(message.conversationId, conversationId))
       .orderBy(asc(message.createdAt));
-    if (rows.some((r) => r.status === "streaming" && r.alive)) return null;
+    if (rows.some((r) => r.status === "streaming" && r.alive)) return "running" as const;
+    const line = parentId === undefined ? activeLine(rows, activeLeafId) : lineTo(rows, parentId);
+    if (!line) return "gone" as const;
 
-    // Cards nobody decided on are skipped, not run later.
+    // Cards nobody decided on are skipped, not run later. In every version: only one can go on.
     await tx
       .update(toolCall)
       .set({ status: "rejected", error: "Skipped: a new message was sent.", completedAt: new Date() })
       .where(and(eq(toolCall.conversationId, conversationId), eq(toolCall.status, "pending_approval")));
 
-    // Retry: drop the failed reply if it holds nothing, so the question before it isn't saved twice.
-    const last = rows.at(-1);
-    if (retry && last && isEmptyReply(last)) {
+    // Retry: drop the failed reply if it holds nothing and nothing follows it, so the question before it isn't saved twice.
+    const last = line.at(-1);
+    if (retry && last && isEmptyReply(last) && !rows.some((r) => r.parentId === last.id)) {
       const calls = await tx.select({ id: toolCall.id }).from(toolCall).where(eq(toolCall.messageId, last.id)).limit(1);
       if (calls.length === 0) {
         await tx.delete(message).where(eq(message.id, last.id));
-        rows.pop();
+        line.pop();
       }
     }
 
-    const history = rows.map((r) => ({ id: r.id, role: r.role, content: r.content, parts: r.parts }));
-    if (!retry || !isAlreadyAsked(rows, text)) history.push(await saveQuestion(tx, conversationId, text));
-    await saveEmptyReply(tx, conversationId, assistantId);
-    return history;
+    const asked = retry && isAlreadyAsked(line, text) ? line.findLast((r) => r.role === "user") : undefined;
+    const question = asked ?? (await saveQuestion(tx, conversationId, text, line.at(-1)?.id ?? null));
+    const history = (asked ? line : [...line, question]).map((r) => ({ id: r.id, role: r.role, content: r.content, parts: r.parts }));
+    await saveEmptyReply(tx, conversationId, assistantId, history.at(-1)?.id ?? null);
+    await tx.update(conversation).set({ activeLeafId: assistantId }).where(eq(conversation.id, conversationId));
+    return { history, question: { id: question.id, versions: versionsOf(asked ? rows : [...rows, question], question.id) } };
+  });
+}
+
+/**
+ * Puts another version of a question on screen, down to its newest message (M2). Returns all messages and the new active leaf.
+ * "running" = a reply is still running in this conversation. "gone" = it has no such question, or no versions at all yet (a chat
+ * from before M2). Then nothing changes. The conversation row is locked, so a message sent at the same moment comes before or after.
+ * Only call after getConversation() confirmed ownership.
+ */
+export async function showVersion(conversationId: string, questionId: string) {
+  return db.transaction(async (tx) => {
+    const [convo] = await tx
+      .select({ activeLeafId: conversation.activeLeafId })
+      .from(conversation)
+      .where(eq(conversation.id, conversationId))
+      .for("no key update");
+    const rows = await tx
+      .select(messageFields)
+      .from(message)
+      .where(eq(message.conversationId, conversationId))
+      .orderBy(asc(message.createdAt));
+    if (rows.some((r) => r.status === "streaming" && r.alive)) return "running" as const;
+    if (!convo?.activeLeafId || !versionsOf(rows, questionId).length) return "gone" as const;
+
+    const activeLeafId = newestEnd(rows, questionId);
+    // Keeps updatedAt (the schema would set it to now), so looking at a version doesn't move the chat up in the sidebar.
+    await tx.update(conversation).set({ activeLeafId, updatedAt: sql`${conversation.updatedAt}` }).where(eq(conversation.id, conversationId));
+    return { rows, activeLeafId };
   });
 }
 

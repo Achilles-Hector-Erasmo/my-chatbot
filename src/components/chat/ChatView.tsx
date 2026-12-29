@@ -3,6 +3,8 @@
 // Two requests stream into a message: /api/chat (a new reply) and /api/tool-calls/[id] (a paused reply continues).
 // Phase 4: the approval-mode picker sits bottom-left inside the message box. A new chat sends its mode with the first message.
 // A failed reply shows an ErrorCard, also after a reload (C13); its Retry resends the same text without adding a second user bubble.
+// Editing a question sends it again after the message before it: a new version, on screen instead of the old one (M2).
+// ‹ 1/2 › loads another version from the server, which remembers the choice.
 // A reply that runs on the server without a stream here (page reloaded, connection dropped) is polled instead (poll.ts, M1).
 // While streaming, the reply shows its phase (Sending → Thinking → Running: tool → Writing); one sr-only region reads it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -12,6 +14,7 @@ import { readEvents } from "@/lib/stream/parse";
 import { isAlreadyAsked } from "@/lib/stream/retry";
 import { Composer } from "./Composer";
 import type { Decision } from "./ConfirmCard";
+import { draftId, lastSavedId } from "./draft";
 import { ErrorCard } from "./ErrorCard";
 import { toolLabel } from "./labels";
 import { notifyConversationsChanged } from "./ConversationLinks";
@@ -63,6 +66,9 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
   const [active, setActive] = useState<{ id: string; phase: Phase } | null>(null); // the reply being streamed
   const [slow, setSlow] = useState(false); // no new phase for 10 s
   const [outcome, setOutcome] = useState(""); // screen readers: how the last reply ended
+  const [switching, setSwitching] = useState(false); // another version is loading
+  const [switches, setSwitches] = useState(0);
+  const turns = useRef(0); // requests that stream a reply: a version that arrives after one began is too late
   const [stoppingId, setStoppingId] = useState<string | null>(null); // Stop was pressed for a polled reply
   const slowTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -122,6 +128,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
       enter(targetId, { kind: "stopping" });
       stop.press();
     };
+    turns.current++;
     setNotice(null);
     setFailure(null);
     setModelNote(null);
@@ -182,6 +189,7 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
           case "start":
             replyId = event.messageId;
             stop.known(replyId);
+            if (event.question) nameQuestion(event.question);
             break;
           case "conversation":
             setConvoId(event.id);
@@ -268,22 +276,64 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     }
   }
 
-  function send(text: string, retry = false) {
-    const draftId = `draft-${Date.now()}`;
-    setMessages((m): ChatMessage[] => [
+  /** The server saved the last question: it gets its real id, and its versions if there are more. */
+  function nameQuestion({ id, versions }: { id: string; versions: string[] }) {
+    setMessages((m) => {
+      const at = m.findLastIndex((msg) => msg.role === "user");
+      return m.map((msg, i) => (i === at ? { ...msg, id, versions: versions.length > 1 ? versions : undefined } : msg));
+    });
+  }
+
+  /** before: the messages that the new question follows. An edit leaves out the old question and everything after it. */
+  function send(text: string, retry = false, before = messages) {
+    const replyId = draftId();
+    setMessages([
       // Retry: an empty reply is replaced, here and in the database (startTurn).
-      ...(retry && isEmptyCutOff(m.at(-1)) ? m.slice(0, -1) : m).map(skipPending),
+      ...(retry && isEmptyCutOff(before.at(-1)) ? before.slice(0, -1) : before).map(skipPending),
       // A cut-off reply with text or tools stays visible: it may be worth reading, and its tools may have run.
       // The question isn't shown twice, and the server doesn't save it twice.
-      ...(retry && isAlreadyAsked(m, text)
+      ...(retry && isAlreadyAsked(before, text)
         ? []
-        : [{ id: crypto.randomUUID(), role: "user" as const, content: text, status: "complete" as const }]),
-      { id: draftId, role: "assistant", content: "", status: "streaming" },
+        : [{ id: draftId(), role: "user" as const, content: text, status: "complete" as const }]),
+      { id: replyId, role: "assistant", content: "", status: "streaming" },
     ]);
     // approvalMode only counts when this message creates the chat; afterwards changeMode() saves it.
     const confirmAllowAll = mode === "allow_all" ? true : undefined;
-    const body = { conversationId: convoId, text, approvalMode: mode, confirmAllowAll, retry: retry || undefined };
-    return stream("/api/chat", body, draftId, text);
+    // parentId: Gemini reads what is on screen here, also if another tab went on with this chat.
+    const parentId = convoId ? lastSavedId(before) : undefined;
+    const body = { conversationId: convoId, parentId, text, approvalMode: mode, confirmAllowAll, retry: retry || undefined };
+    return stream("/api/chat", body, replyId, text);
+  }
+
+  function editQuestion(id: string, text: string) {
+    return send(text, false, messages.slice(0, messages.findIndex((m) => m.id === id)));
+  }
+
+  async function showVersion(messageId: string) {
+    const turn = turns.current;
+    setNotice(null);
+    setSwitching(true);
+    try {
+      const res = await fetch(`/api/conversations/${convoId}/version`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messageId }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(res.status === 409 ? data?.error : `Couldn't show the other version (${res.status}).`);
+      if (turn !== turns.current) return; // a message was sent meanwhile: that one is on screen
+      const shown: ChatMessage[] = data.messages;
+      const versions = shown.find((m) => m.id === messageId)?.versions ?? [];
+      setMessages(shown);
+      setSwitches((n) => n + 1);
+      setFailure(savedFailure(shown.at(-1), lastQuestion(shown)));
+      setModelNote(null);
+      setOutcome(`Version ${versions.indexOf(messageId) + 1} of ${versions.length}.`);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Couldn't show the other version.");
+    } finally {
+      setSwitching(false);
+    }
   }
 
   async function changeMode(next: ApprovalMode) {
@@ -321,9 +371,12 @@ export function ChatView({ conversationId, initialMessages, initialMode = "ask",
     <div className="flex min-h-0 flex-1 flex-col">
       <MessageList
         messages={messages}
-        busy={busy}
+        busy={busy || switching}
         onDecide={decide}
         onSuggest={send}
+        onEdit={editQuestion}
+        onShowVersion={showVersion}
+        switches={switches}
         emptyState={emptyState}
         active={activeId ? { id: activeId, status } : undefined}
       />

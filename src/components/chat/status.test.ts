@@ -8,6 +8,7 @@ import {
   endWithoutDone,
   errorText,
   isAction,
+  mayHaveActed,
   outcomeText,
   statusText,
 } from "./status";
@@ -36,6 +37,22 @@ describe("isAction", () => {
   it("is true for tools that change something, and for unknown tools", () => {
     for (const tool of ["tasks_create", "create_draft", "create_event", "discord_post", "made_up"]) expect(isAction(tool)).toBe(true);
     for (const tool of ["update_event", "delete_event", "respond_to_event", "tasks_update", "tasks_delete"]) expect(isAction(tool)).toBe(true);
+  });
+});
+
+describe("mayHaveActed", () => {
+  const call = (status: string, error?: string, tool = "tasks_create") => ({ tool, status, error });
+
+  it("is true for an action that ran, still runs, or may have run", () => {
+    for (const c of [call("succeeded"), call("running"), call("failed", INTERRUPTED), call("failed", "Stopped."), call("failed", "HTTP 500")]) {
+      expect(mayHaveActed([call("succeeded", undefined, "tasks_list"), c])).toBe(true);
+    }
+  });
+
+  it("is false for an action that never started, and for tools that only read", () => {
+    const calls = [call("pending_approval"), call("failed", "Rejected."), call("failed", "Skipped: a new message was sent.")];
+    expect(mayHaveActed([...calls, call("succeeded", undefined, "list_events")])).toBe(false);
+    expect(mayHaveActed([])).toBe(false);
   });
 });
 

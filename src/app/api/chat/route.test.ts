@@ -24,10 +24,12 @@ vi.mock("@/lib/db/queries", () => ({
 }));
 
 const CHAT = "11111111-1111-4111-8111-111111111111";
+const PARENT = "33333333-3333-4333-8333-333333333333";
+const QUESTION = { id: "q2", versions: ["q1", "q2"] };
 const chat = (approvalMode: string) => ({ id: CHAT, title: "Test", approvalMode }) as never;
 
-function post(signal?: AbortSignal) {
-  const body = JSON.stringify({ conversationId: CHAT, text: "Hi" });
+function post(signal?: AbortSignal, extra = {}) {
+  const body = JSON.stringify({ conversationId: CHAT, text: "Hi", ...extra });
   return POST(new Request("http://localhost/api/chat", { method: "POST", body, signal }));
 }
 /** Sends one message to an existing chat and reads the whole reply stream. */
@@ -37,7 +39,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   close.mockReset().mockResolvedValue(undefined);
   vi.mocked(getConversation).mockReset().mockResolvedValue(chat("allow_all"));
-  vi.mocked(startTurn).mockResolvedValue([]);
+  vi.mocked(startTurn).mockResolvedValue({ history: [], question: QUESTION });
   vi.mocked(runAgentLoop).mockResolvedValue({ status: "complete", parts: [], text: "Hello", model: "fake", toolCalls: [] });
 });
 
@@ -62,17 +64,34 @@ describe("POST /api/chat and the saved reply", () => {
     expect(finishTurn).toHaveBeenCalledWith(expect.objectContaining({ id: assistantId, content: "Hello", status: "complete" }), []);
   });
 
-  it("sends the reply's id first, so it can be stopped from the start", async () => {
+  it("sends the reply's id first, so it can be stopped from the start, with the question and its versions", async () => {
     const first = JSON.parse((await send()).split("\n")[0]);
-    expect(first).toEqual({ type: "start", messageId: vi.mocked(startTurn).mock.calls[0][0].assistantId });
+    expect(first).toEqual({ type: "start", messageId: vi.mocked(startTurn).mock.calls[0][0].assistantId, question: QUESTION });
   });
 
   it("refuses a message while a reply is still running", async () => {
-    vi.mocked(startTurn).mockResolvedValue(null);
+    vi.mocked(startTurn).mockResolvedValue("running");
     const res = await post();
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "A reply is still running. Wait or press Stop." });
     expect(runAgentLoop).not.toHaveBeenCalled();
+  });
+
+  it("refuses a message that follows one that isn't in this chat any more", async () => {
+    vi.mocked(startTurn).mockResolvedValue("gone");
+    const res = await post(undefined, { parentId: PARENT });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "This chat has changed. Reload the page." });
+    expect(runAgentLoop).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the message it follows", { parentId: PARENT }, PARENT],
+    ["null for a new first message", { parentId: null }, null],
+    ["nothing from a page that doesn't say", {}, undefined],
+  ])("passes on %s", async (_name, extra, parentId) => {
+    await (await post(undefined, extra)).text();
+    expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ conversationId: CHAT, parentId }));
   });
 
   it("saves an empty reply as interrupted, never as complete", async () => {
@@ -94,7 +113,7 @@ describe("POST /api/chat and a new chat", () => {
     const body = JSON.stringify({ text: "Hi", approvalMode: "smart", ...extra });
     return POST(new Request("http://localhost/api/chat", { method: "POST", body }));
   };
-  beforeEach(() => void vi.mocked(startChat).mockReset().mockResolvedValue({ convo: chat("smart"), history: [] }));
+  beforeEach(() => void vi.mocked(startChat).mockReset().mockResolvedValue({ convo: chat("smart"), begun: { history: [], question: QUESTION } }));
 
   it("saves the chat and its first message in one step, and tells the browser the chat's id", async () => {
     const events = (await (await first()).text()).trim().split("\n").map((line) => JSON.parse(line));
