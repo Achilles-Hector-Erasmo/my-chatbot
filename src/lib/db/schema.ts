@@ -1,4 +1,4 @@
-import { pgTable, pgEnum, text, uuid, jsonb, timestamp, date, index, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, pgEnum, text, uuid, jsonb, timestamp, date, index, primaryKey, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
 import type { Part } from "@google/genai";
 import type { ToolDisplay } from "../stream/types";
@@ -21,6 +21,9 @@ export const conversation = pgTable(
      userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
      title: text("title").notNull().default("New chat"),
      approvalMode: approvalMode("approval_mode").notNull().default("ask"),
+     // The last message of the version on screen (M2). null = a chat from before M2: its messages are one line, in order of time.
+     // No foreign key: message already points here. If the message is missing, the newest one counts.
+     activeLeafId: uuid("active_leaf_id"),
      createdAt: createdAt(),
      updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
     },
@@ -32,6 +35,9 @@ export const message = pgTable(
     {
      id: uuid("id").primaryKey().defaultRandom(),
      conversationId: uuid("conversation_id").notNull().references(() => conversation.id, {onDelete: "cascade" }),
+     // The message before this one (M2). Two questions with the same parent are two versions. null = a first message, or saved before M2.
+     // No onDelete: deleting a message that others follow fails, instead of taking them along.
+     parentId: uuid("parent_id").references((): AnyPgColumn => message.id),
      role: messageRole("role").notNull(),
      content: text("content").notNull().default(""), // display text contents
      parts: jsonb("parts").$type<Part[]>(), // raw Gemini parts (keeps thoughtSignature) for history replay
@@ -41,7 +47,10 @@ export const message = pgTable(
      cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }), // Stop was pressed; the running turn reads it and ends
      createdAt: createdAt(),
     },
-    (t) => [index("message_conversation_idx").on(t.conversationId, t.createdAt)],
+    (t) => [
+        index("message_conversation_idx").on(t.conversationId, t.createdAt),
+        index("message_parent_idx").on(t.parentId), // deleting a message looks for the ones that follow it
+    ],
 );
 
 export const toolCall = pgTable(
