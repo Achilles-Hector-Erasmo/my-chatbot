@@ -1,8 +1,14 @@
-// Retry after a failed reply: once an empty reply is out of the way, the user's message is the last one.
-// Retry must not add it twice. Shared by startTurn (database rows) and ChatView (bubbles), so no server-only imports.
-type Last = { role: string; content: string } | undefined;
+// Retry sends the last question again. It must not be saved or shown twice.
+// Shared by startTurn (database rows) and ChatView (bubbles), so no server-only imports.
+type Asked = { role: string; content: string; status: string };
 
-export const isRepeatOf = (last: Last, text: string) => last?.role === "user" && last.content === text;
+const UNFINISHED = ["interrupted", "cut_off", "streaming"]; // startTurn refuses while a reply really runs, so "streaming" is a dead one
+
+/** The last question is this one, and no reply to it was finished: a Retry doesn't add it again. */
+export function isAlreadyAsked(messages: Asked[], text: string) {
+  const asked = messages.findLastIndex((m) => m.role === "user");
+  return messages[asked]?.content === text && messages.slice(asked + 1).every((m) => UNFINISHED.includes(m.status));
+}
 
 type Reply = { role: string; content: string; parts: unknown[] | null; status: string };
 

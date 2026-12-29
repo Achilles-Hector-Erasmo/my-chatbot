@@ -19,9 +19,9 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | 7 | M2 Edit messages, with branches | Planned | | Yes | No |
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
 | – | C10 Answers when Gemini is slow to start | **Done** (PR #25) | `fix/slow-models` | No | No |
-| – | C9 Retry keeps the same chat (bug) | In review (PR) | `fix/retry-same-chat` | No | No |
-| – | C11 + C12 Keep trying while Gemini is busy | In review (PR) | `fix/keep-trying` | No | No |
-| – | C13 Retry after a reload, with the reason | To do, next | `fix/retry-after-reload` | Maybe | No |
+| – | C9 Retry keeps the same chat (bug) | **Done** (PR #26) | `fix/retry-same-chat` | No | No |
+| – | C11 + C12 Keep trying while Gemini is busy | **Done** (PR #27) | `fix/keep-trying` | No | No |
+| – | C13 Retry after a reload, with the reason | In review (PR) | `fix/retry-after-reload` | No | No |
 | – | Push reminders (daily digest) | **Shelved** | | Yes | No |
 
 Why this order: the smallest and safest first, the most visible value for students next, and the schema changes last.
@@ -94,8 +94,6 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Validated (2026-12-29): 14 cases on the production build in a real browser, with a throwaway database and scripted stand-ins for Gemini and the task tool: reload, closed tab, **New chat**, Stop, time limit, Retry, approvals (each tool ran once), a deleted chat, another user. Not yet seen: a full reply from the real Gemini in the signed-in app (see C10).
 - To confirm on the live site after the merge: a reply finishes after the tab closes, and Stop ends it on the server.
 - Accepted: if the server is killed before it can save (a crash, not the time limit), the text up to the last second is kept, but not which tools ran. The browser says to check before retrying.
-- Later (asked for 2026-12-28): a reply that shows "(cut off)" needs a Retry button after a reload too. Today Retry only appears if the page was open when the reply ended. Keep the warning that some actions may already have run.
-- Later: Retry after a reply with some text saves the question again, so a reload shows it twice.
 - Later: Stop can't interrupt loading the tools at the start of a reply. If Google's servers hang, Stop can take up to about 30 s.
 - Plan: docs/plans/m1-background-replies.md. Where it differs from this card, the card is right.
 
@@ -129,10 +127,12 @@ Why this order: the smallest and safest first, the most visible value for studen
 - To confirm: the Vercel preview of the PR deploys with 300 s, and a real reply in the signed-in app.
 
 ### C13 Retry after a reload, with the reason
-- Seen (asked for 2026-12-28): "(cut off)" shows no Retry after a reload, and no reason. It can mean the time limit, a busy Gemini, an error, an empty answer or a server crash.
-- Scope: the last reply of a chat, if it was cut off, keeps its Retry button and says why.
-- Boundaries: keep the warning that some actions may already have run. Retry must not save the question twice.
-- Open: save the reason in the database (a new column, so a migration), or show one general sentence without it?
+- Seen (asked for 2026-12-28): "(cut off)" showed no Retry after a reload, and no reason.
+- Done: if the last reply of a chat was cut off, opening the chat shows why, with Retry. A reply the user stopped shows neither.
+- Decided (2026-12-29): the reason is worked out from what is already saved (`whyCutOff` in `saved.ts`), so no migration. No model saved: "Gemini didn't answer." The server died: says to check first, because which tools ran is unknown. Otherwise "cut off before it finished", with the same warning if a tool that changes something had started.
+- Limit: after a reload, "overloaded" and "daily limit used up" look the same. The exact error shows only while the page is open.
+- Done: Retry after a reply with some text no longer saves the question twice. The partial reply stays, and Gemini gets the question again after it (`toGeminiContents`). Checked with the real Gemini.
+- Chats that already hold a doubled question keep it.
 
 ### S1 Own task data
 - A Neon copy of the user's Google Tasks: faster S2, a place for C3's reminder time, a change history.

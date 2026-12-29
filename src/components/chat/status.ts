@@ -20,6 +20,7 @@ export const STILL_WORKING_MS = 10_000; // no new phase for this long: say so
 export const CUT_OFF = "The reply was cut off before it finished. Please try again.";
 const CHECK_FIRST = "Some actions may already have run. Check them before retrying.";
 export const CUT_OFF_ACTED = `The reply was cut off. ${CHECK_FIRST}`;
+export const NO_ANSWER = "Gemini didn't answer. Please try again."; // after a reload: the exact error isn't saved
 export const CUT_OFF_NO_RETRY = "The reply was cut off before it finished. Reload to see what was saved.";
 
 export function statusText(phase: Phase, slow: boolean): string {

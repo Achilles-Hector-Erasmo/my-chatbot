@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { resolvePending } from "../ai/pending";
 import type { Beat } from "../ai/keep-alive";
 import { db } from "./index";
-import { isEmptyReply, isRepeatOf } from "../stream/retry";
+import { isAlreadyAsked, isEmptyReply } from "../stream/retry";
 import { conversation, message, toolCall } from "./schema";
 
 type ApprovalModeValue = (typeof conversation.$inferInsert)["approvalMode"];
@@ -36,6 +36,7 @@ const messageFields = {
   content: message.content,
   parts: message.parts,
   status: message.status,
+  model: message.model,
   heartbeatAt: message.heartbeatAt,
   alive,
   stopRequested: sql<boolean>`${message.cancelRequestedAt} is not null`,
@@ -151,7 +152,7 @@ export async function startTurn({ conversationId, text, assistantId, retry }: St
     }
 
     const history = rows.map((r) => ({ id: r.id, role: r.role, content: r.content, parts: r.parts }));
-    if (!retry || !isRepeatOf(rows.at(-1), text)) history.push(await saveQuestion(tx, conversationId, text));
+    if (!retry || !isAlreadyAsked(rows, text)) history.push(await saveQuestion(tx, conversationId, text));
     await saveEmptyReply(tx, conversationId, assistantId);
     return history;
   });

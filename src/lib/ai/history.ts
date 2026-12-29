@@ -4,14 +4,20 @@ import type { Content, Part } from "@google/genai";
 // message.parts ↔ Gemini Content[] (keep thoughtSignature). Phase 2.
 type StoredMessage = { role: "user" | "assistant"; content: string; parts: Part[] | null };
 
-/** DB rows -> Gemini history. Assistant rows replay their raw parts so thoughtSignatures survive. */
+/**
+ * DB rows -> Gemini history. Assistant rows replay their raw parts so thoughtSignatures survive.
+ * A Retry keeps a reply that was cut off and saves the question only once. Gemini gets the question again after that reply,
+ * so it answers it instead of continuing the broken text.
+ */
 export function toGeminiContents(messages: StoredMessage[]): Content[] {
-    return messages
-        .filter((m) => m.content || m.parts?.length)
-        .flatMap((m) => {
-            const parts = m.parts?.length ? m.parts : [{ text: m.content }];
-            return m.role === "assistant" ? turnToContents(parts) : [{ role: "user", parts }];
-        });
+    const kept = messages.filter((m) => m.content || m.parts?.length);
+    let question: Content | undefined;
+    return kept.flatMap((m, i) => {
+        const parts = m.parts?.length ? m.parts : [{ text: m.content }];
+        if (m.role === "user") return [(question = { role: "user", parts })];
+        const retried = question && kept[i + 1]?.role !== "user"; // the next reply, saved or about to be written, answers the same question
+        return retried ? [...turnToContents(parts), question!] : turnToContents(parts);
+    });
 }
 
 /** One assistant turn may hold model parts AND tool results. Gemini wants the results as separate "user" entries. */

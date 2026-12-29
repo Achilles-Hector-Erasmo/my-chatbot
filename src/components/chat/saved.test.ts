@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { INTERRUPTED } from "./labels";
 import { savedStatus, toChatMessage, type MessageRow, type ToolCallRow } from "./saved";
+import { CUT_OFF, CUT_OFF_ACTED, NO_ANSWER } from "./status";
 
 const reply: MessageRow = {
-  id: "m1", role: "assistant", content: "Hel", parts: null, status: "streaming", heartbeatAt: new Date(), alive: true, stopRequested: false,
+  id: "m1", role: "assistant", content: "Hel", parts: null, status: "streaming", model: "fake", heartbeatAt: new Date(), alive: true, stopRequested: false,
 };
 
 describe("savedStatus", () => {
@@ -38,5 +39,42 @@ describe("toChatMessage", () => {
 
   it("sends nothing the browser doesn't need", () => {
     expect(Object.keys(toChatMessage(reply, [])).sort()).toEqual(["content", "id", "role", "status", "tools"]);
+  });
+});
+
+describe("why a saved reply was cut off", () => {
+  const cut: MessageRow = { ...reply, status: "interrupted", alive: false };
+  const call = (tool: string, status: ToolCallRow["status"]): ToolCallRow => ({
+    id: "c1", messageId: "m1", tool, input: {}, risk: "low", status, display: null, error: null,
+  });
+  const why = (row: Partial<MessageRow>, ...calls: ToolCallRow[]) => toChatMessage({ ...cut, ...row }, calls).cutOff;
+
+  it("no model ever answered", () => {
+    expect(why({ model: null, content: "" })).toBe(NO_ANSWER);
+  });
+
+  it("it had begun, and nothing was changed", () => {
+    expect(why({})).toBe(CUT_OFF);
+    expect(why({ content: "" }, call("tasks_list", "succeeded"))).toBe(CUT_OFF); // only read something
+    expect(why({}, call("tasks_create", "rejected"))).toBe(CUT_OFF); // never ran
+  });
+
+  it("an action may have run: says to check first", () => {
+    expect(why({}, call("tasks_create", "succeeded"))).toBe(CUT_OFF_ACTED);
+    expect(why({}, call("tasks_create", "failed"))).toBe(CUT_OFF_ACTED); // Google may still have done it
+    expect(why({ content: "" }, call("tasks_create", "running"))).toBe(CUT_OFF_ACTED);
+  });
+
+  it("the server died: which tools ran is unknown, so says to check first", () => {
+    expect(why({ status: "streaming", model: null, content: "" })).toBe(CUT_OFF_ACTED);
+  });
+
+  it("another message's tool call doesn't count", () => {
+    expect(why({}, { ...call("tasks_create", "succeeded"), messageId: "other" })).toBe(CUT_OFF);
+  });
+
+  it("no reason for a reply that is running, finished, or was stopped by the user", () => {
+    for (const row of [{ status: "streaming", alive: true }, { status: "complete" }, { stopRequested: true }] as Partial<MessageRow>[])
+      expect(why(row)).toBeUndefined();
   });
 });

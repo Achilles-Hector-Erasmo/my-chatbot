@@ -189,6 +189,7 @@ Tests cover the risk policy, approval bookkeeping, tool-result display (includin
 | Closed tab, reload or lost connection | The reply finishes on the server. The chat shows the text so far and "Still working…" until it's done |
 | Reply not finished after 285 s | It ends as "(cut off)", with its text and tool calls saved (Vercel stops a request at 300 s) |
 | Server crashes during a reply | After 15 s the reply shows as "(cut off)", with the text saved up to the last second |
+| Chat opened again after a reply was cut off | The last reply keeps its error and Retry, and says to check first if an action may have run. Retry keeps the part that arrived and doesn't repeat the question |
 | First message of a new chat can't be saved | "Request failed (500)" with Retry. No empty chat is left in the sidebar |
 | Message sent while a reply is running in that chat | Refused: "A reply is still running. Wait or press Stop." |
 | Unknown or someone else's conversation | 404 |
