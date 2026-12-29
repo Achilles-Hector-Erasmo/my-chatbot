@@ -16,13 +16,14 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | 4 | S3 AI edits tasks and events | **Done** (PR #23) | `feat/edit-tools` | No | Yes: `policy.ts` |
 | 5 | M1 Reply survives closing the tab | **Done** (PR #24) | `feat/background-replies` | Yes | No |
 | 6 | S1 Own task data | **Done** (PR #29) | `feat/own-task-data` | Yes | No |
-| 7 | M2 Edit messages, with branches | Planned | | Yes | No |
+| 7 | M2 Edit messages, with branches | In progress | `feat/edit-messages` | Yes | No |
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
 | – | C10 Answers when Gemini is slow to start | **Done** (PR #25) | `fix/slow-models` | No | No |
 | – | C9 Retry keeps the same chat (bug) | **Done** (PR #26) | `fix/retry-same-chat` | No | No |
 | – | C11 + C12 Keep trying while Gemini is busy | **Done** (PR #27) | `fix/keep-trying` | No | No |
 | – | C13 Retry after a reload, with the reason | **Done** (PR #28) | `fix/retry-after-reload` | No | No |
-| – | C14 Warn about a possible duplicate task | In review (PR) | `feat/duplicate-warning` | No | No |
+| – | C14 Warn about a possible duplicate task | **Done** (PR #30) | `feat/duplicate-warning` | No | No |
+| – | C15 Type "delete" before a delete runs | Needs answers | | No | Maybe: `policy.ts` |
 | – | Push reminders (daily digest) | **Shelved** | | Yes | No |
 
 Why this order: the smallest and safest first, the most visible value for students next, and the schema changes last.
@@ -166,7 +167,7 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Decided: after the decision the card doesn't mention the old tasks, because the call wasn't about them.
 - Decided: like `tasks_get`, `tasks_same_name` isn't on the allowlist, so Gemini never sees it.
 - Tested on the production build in a real browser, with a throwaway database, a scripted Google and our real task tools: 8 cases, among them matches on page 2, a reload, Google failing and Google hanging.
-- To confirm on the live site after the merge: the warning shows with the real Google Tasks.
+- Confirmed on the live site (2026-12-29): the warning shows with the real Google Tasks.
 - Limit: two new tasks with the same name in one reply give no warning, because neither is in Google yet when the cards are made.
 - Limit: the warning is from the moment the card was made. It isn't checked again before Approve.
 - Limit: only the main task list is checked, and each new task's card reads the whole list again.
@@ -174,7 +175,22 @@ Why this order: the smallest and safest first, the most visible value for studen
 
 ### M2 Edit messages, with branches (`<1/2>`)
 - `message.parent_id` (a tree) plus an active leaf per conversation. History sent to Gemini follows only the active path.
-- A branch does not undo actions that already ran (tasks, events, Discord posts); say so in the UI. Expire approvals waiting on an inactive branch.
+- A branch does not undo actions that already ran (tasks, events, Discord posts); say so in the UI.
+- Decided (2026-12-29): switching versions doesn't expire a waiting approval. Sending or editing a message does, in every version, as today.
+- Decided: Retry stays as it is and makes no version. No "Regenerate".
+- Decided: Gemini isn't told what ran in another version. The edit box warns: "Actions that already ran won't be undone."
+- Plan: docs/plans/m2-edit-messages.md
+
+### C15 Type "delete" before a delete runs
+- Scope: a second confirmation when the assistant wants to delete a task or an event (`tasks_delete`, `delete_event`).
+- Behavior: Approve on a delete card opens a second card that names the item. The delete runs only after the user types "delete" and confirms. Cancel deletes nothing.
+- Boundaries: other approval cards stay as they are. No change to `claimToolCall` or `settleToolCall`.
+- Done means: a delete can't run from the card with one click, and a wrong word keeps the button disabled.
+- Open, with suggested answers in brackets:
+  1. Allow all runs deletes without a card (decided in S3). Should they ask there too? (Yes: this is the case with no check at all. It changes `policy.ts`)
+  2. Deleting a whole chat already asks once. Type "delete" there too? (No: only what the assistant deletes in Google)
+  3. Capitals? (Ignored: "Delete" works too)
+  4. Should the server check the typed word too? (No: it guards against a quick click. The server already runs only the stored input)
 
 ### C3 Reminders at an exact time
 - From S1: a completed task leaves the `task` table, and comes back as a new row if it is reopened. A reminder time in that row would be lost, so decide where to keep it.
