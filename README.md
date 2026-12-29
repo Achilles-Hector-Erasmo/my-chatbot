@@ -143,7 +143,7 @@ All variables are validated with Zod at startup (`src/lib/env.ts`); the server r
 | `BETTER_AUTH_URL` | yes | App URL, e.g. `http://localhost:3000` |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | yes | Google OAuth client (Web application) |
 | `GEMINI_API_KEY` | yes | Gemini API key |
-| `GEMINI_MODELS` | yes | Model chain in order, each with optional `:minimal\|low\|medium\|high` (default low; Gemini 4 never gets minimal). Busy (429/500/503/504): retry once, then the next model. No first chunk in 10 s: the next model starts beside it and the first to answer is used, so a slow message can use one request per model |
+| `GEMINI_MODELS` | yes | Model chain in order, each with optional `:minimal\|low\|medium\|high` (default low; Gemini 4 never gets minimal). Busy (429/500/503/504): retry once, then the next model. No first chunk in 10 s: the next model starts beside it and the first to answer is used, so a slow message can use several requests. If none answers, they are asked again, up to 10 requests per step |
 | `GOOGLE_CALENDAR_MCP_URL` | yes | `https://calendarmcp.googleapis.com/mcp/v1` |
 | `GOOGLE_GMAIL_MCP_URL` | yes | `https://gmailmcp.googleapis.com/mcp/v1` |
 | `OUR_MCP_URL` | yes | Our MCP server, e.g. `http://localhost:3000/api/mcp` |
@@ -178,7 +178,8 @@ Tests cover the risk policy, approval bookkeeping, tool-result display (includin
 
 | Situation | What happens |
 |---|---|
-| Gemini busy (429/500/503/504) or slow (no first chunk in 10 s) | Busy: retries once, then moves down the `GEMINI_MODELS` chain. Slow: starts the next model beside it, uses the first to answer and cancels the others. Shows a notice if the answer isn't from the first model; if every model is busy, says so (try again in a minute) |
+| Gemini busy (429/500/503/504) or slow (no first chunk in 10 s) | Busy: retries once, then asks the next model in `GEMINI_MODELS`. Slow: starts the next model beside it, uses the first to answer and cancels the others. Shows a notice if a backup model answered |
+| No Gemini model answers | "Gemini is busy. Still trying…": all are asked again after 20, 30, 40… s, up to 10 requests per step. Then an error says why (busy, no answer in time, or today's free requests are used up), with Retry |
 | Google sign-in expired or missing | "Reconnect Google" banner; chat still works without tools |
 | Home screen: no Google access | "Connect Google to see your tasks and events"; chat still works |
 | Home screen: Tasks or Calendar fails | "Couldn't load your tasks (or events) right now."; the other list still shows |
@@ -186,7 +187,7 @@ Tests cover the risk policy, approval bookkeeping, tool-result display (includin
 | Tool fails | The card shows the error; Gemini is told and explains |
 | Stop button | The server ends the reply within about a second and saves it as "(stopped)" |
 | Closed tab, reload or lost connection | The reply finishes on the server. The chat shows the text so far and "Still working…" until it's done |
-| Reply not finished after 55 s | It ends as "(cut off)", with its text and tool calls saved (Vercel stops a request at 60 s) |
+| Reply not finished after 285 s | It ends as "(cut off)", with its text and tool calls saved (Vercel stops a request at 300 s) |
 | Server crashes during a reply | After 15 s the reply shows as "(cut off)", with the text saved up to the last second |
 | First message of a new chat can't be saved | "Request failed (500)" with Retry. No empty chat is left in the sidebar |
 | Message sent while a reply is running in that chat | Refused: "A reply is still running. Wait or press Stop." |
@@ -218,8 +219,8 @@ docs/                         Phase 0 spike notes, MCP tool snapshot
 ## Known limitations
 
 - Gmail and Calendar MCP are Google **Developer Preview** services: tool names may change, and only users in the enrolled Workspace domain can use them. Use test data only.
-- On the Gemini free tier, rate limits can pause the chat for a minute (or until the daily reset).
-- A reply can take at most 55 s, tools included. Closing the tab doesn't cancel it, so in Allow all its tools keep running; press Stop to end it.
+- On the Gemini free tier, overloaded models can delay a reply by minutes, and the daily limit can stop the chat until the reset.
+- A reply can take at most 285 s, tools included. Closing the tab doesn't cancel it, so in Allow all its tools keep running; press Stop to end it.
 - Gmail is drafts only: no email can be sent or deleted from the chat.
 - A deleted task can't be restored from the chat. Tasks can't be moved between lists, and a due date can be changed but not removed.
 

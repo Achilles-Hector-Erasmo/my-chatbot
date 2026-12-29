@@ -20,7 +20,8 @@ Detailed plans for the next batches (files, commits, checks, decisions): `docs/p
 | 8 | C3 Reminders at an exact time | Needs answers | | Yes | No |
 | – | C10 Answers when Gemini is slow to start | **Done** (PR #25) | `fix/slow-models` | No | No |
 | – | C9 Retry keeps the same chat (bug) | In review (PR) | `fix/retry-same-chat` | No | No |
-| – | C11 Backup models in every step | To do, next | `fix/backup-every-step` | No | No |
+| – | C11 + C12 Keep trying while Gemini is busy | In review (PR) | `fix/keep-trying` | No | No |
+| – | C13 Retry after a reload, with the reason | To do, next | `fix/retry-after-reload` | Maybe | No |
 | – | Push reminders (daily digest) | **Shelved** | | Yes | No |
 
 Why this order: the smallest and safest first, the most visible value for students next, and the schema changes last.
@@ -83,7 +84,7 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Decided (2026-12-28): website on a computer only for now. Phone lock and app switching are not measured.
 - Decided: closing the tab cancels nothing. In Allow all, tools keep running; only Stop, deleting the chat or the time limit ends them.
 - Decided: Stop is a request of its own (`POST /api/chat/stop`) and takes about a second. The stream sends the reply's id first, so a brand-new chat can be stopped too.
-- Decided: a reply ends cleanly at 55 s, in dev too, so its text and tool calls are saved before Vercel's 60 s limit.
+- Decided: a reply ends cleanly before Vercel's limit, in dev too, so its text and tool calls are saved (55 s of 60 s then, 285 s of 300 s since C12).
 - Decided: a `streaming` reply with no heartbeat for 15 s shows as "(cut off)". The heartbeat only touches a reply that is still `streaming`, so a late one can't overwrite the finished reply.
 - Decided: an empty reply is kept and labelled "(stopped)" or "(cut off)", so a question never stands alone. Retry replaces it.
 - Decided: a message sent while a reply is running in that chat is refused ("A reply is still running. Wait or press Stop."). Checked and saved in one transaction, before waiting approvals are cancelled.
@@ -116,13 +117,22 @@ Why this order: the smallest and safest first, the most visible value for studen
 - Tested in a browser with a throwaway database that refuses the first two saves: chats after each try were 1, 2, 3 before the fix and 0, 0, 1 after it.
 - Accepted: if the connection drops after the save but before the browser gets the chat's id, Retry still makes a second chat. Fixing that means letting the browser choose the id.
 
-### C11 Backup models in every step
-- Seen (2026-12-29, in a code review): after a backup model answers one step of a reply, the next steps skip the models before it (`startAt` in `walkModels`). If the last model answered, the next step asks only that one.
-- Effect: if that model then hangs or is busy, the reply is cut off or fails, possibly after a tool already ran, while another model could have answered.
-- Scope: a later step still asks the model that answered last first, but keeps all the others as backup.
-- Boundaries: the C10 rules stay: 10 s before the next model starts, one retry when busy, never text from two models.
-- Done means: a test where the last model answered step 1, then hangs in step 2, and another model answers.
-- Open: which backup comes first, the preferred model or the next one in the list? (The preferred one)
+### C11 + C12 Keep trying while Gemini is busy
+- Seen (2026-12-29): a reply ended at 55 s with no text. None of the three models sent anything within 95 s, and an hour later the first one answered in 6 s. Another model was silent for 285 s. So waiting on one request can be useless, while asking again later can work.
+- C11 (found in a code review): after a backup model answered one step, the next steps skipped the models before it.
+- Done: a reply may take 285 s instead of 55 s (`maxDuration = 300`, the most on Vercel Hobby, needs Fluid Compute). When every model was asked and none answered, they are asked again after 20, 30, 40… s. Older requests keep running, and the first to answer is used.
+- Done: every step asks the model that answered last first, with all the others as backup, the preferred one first.
+- Done: the chat shows "Gemini is busy. Still trying…", and the error says why it failed: busy, no answer in time, or today's free requests are used up. It also warns to check first if an action had started.
+- Decided (2026-12-29): no paid tier and no Flash-Lite models, which are too weak for the MCP tools.
+- Decided: at most 10 requests per step, because each one counts toward the free daily quota. A model whose daily quota is used up isn't asked again.
+- If every model says "busy" at once, the reply ends after about 140 s, not 285 s: the 10 requests are used up.
+- To confirm: the Vercel preview of the PR deploys with 300 s, and a real reply in the signed-in app.
+
+### C13 Retry after a reload, with the reason
+- Seen (asked for 2026-12-28): "(cut off)" shows no Retry after a reload, and no reason. It can mean the time limit, a busy Gemini, an error, an empty answer or a server crash.
+- Scope: the last reply of a chat, if it was cut off, keeps its Retry button and says why.
+- Boundaries: keep the warning that some actions may already have run. Retry must not save the question twice.
+- Open: save the reason in the database (a new column, so a migration), or show one general sentence without it?
 
 ### S1 Own task data
 - A Neon copy of the user's Google Tasks: faster S2, a place for C3's reminder time, a change history.

@@ -30,7 +30,7 @@ See README.md for the architecture, setup and environment variables. Status, bui
 
 ## Deployment
 - Every merge to `main` redeploys the live site (Vercel Hobby). Environment variable changes need a redeploy.
-- Route handlers have `maxDuration = 60` seconds. Hobby cron jobs run at most once a day.
+- Chat route handlers have `maxDuration = 300` seconds, the most on Hobby (needs Fluid Compute). Hobby cron jobs run at most once a day.
 
 ## Ask me first
 - `npm run db:migrate`: treat the local database as the live one. Say which card needs a new table or column.
