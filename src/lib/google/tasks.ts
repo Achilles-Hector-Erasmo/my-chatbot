@@ -23,17 +23,10 @@ export const fetchTasks = (token: string, url: string | URL, init: RequestInit =
     signal: init.signal ?? AbortSignal.timeout(15_000),
   });
 
-type ListOptions = {
-  showCompleted?: boolean;
-  limit?: number; // Google's maximum is 100
-  dueMax?: string; // YYYY-MM-DD. Google doesn't say if that day itself counts, so ask for a day more than you need
-};
-
-/** The user's tasks, in no useful order. Throws when Google refuses; the message names the HTTP status. */
-export async function listTasks(token: string, { showCompleted = false, limit = 50, dueMax }: ListOptions = {}) {
+/** The user's first 50 tasks, in no useful order (for tasks_list; listOpenTasks reads them all). Throws when Google refuses; the message names the HTTP status. */
+export async function listTasks(token: string, { showCompleted = false }: { showCompleted?: boolean } = {}) {
   const url = new URL(TASKS_URL);
-  url.searchParams.set("maxResults", String(limit));
-  if (dueMax) url.searchParams.set("dueMax", `${dueMax}T00:00:00.000Z`);
+  url.searchParams.set("maxResults", "50");
   url.searchParams.set("showCompleted", String(showCompleted));
   url.searchParams.set("showHidden", String(showCompleted)); // tasks ticked off in Google's own apps are "hidden"
 

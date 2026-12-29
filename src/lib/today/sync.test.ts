@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareTasks, savedAgo } from "./sync";
+import { compareTasks, savedAgo, savedNote, whyNoList } from "./sync";
 
 const essay = { id: "t1", title: "Essay", due: "2026-12-30" };
 const milk = { id: "t2", title: "Buy milk" };
@@ -54,5 +54,20 @@ describe("savedAgo", () => {
     ["2026-12-20T12:00:00Z", "9 days ago"],
   ])("%s → %s", (syncedAt, text) => {
     expect(savedAgo(new Date(syncedAt), now)).toBe(text);
+  });
+});
+
+describe("tasks that couldn't be updated", () => {
+  const now = new Date("2026-12-29T12:00:00Z");
+
+  it("only a 401 means that access has expired", () => {
+    expect(whyNoList(new Error("Google Tasks returned HTTP 401."))).toBe("expired");
+    expect(whyNoList(new Error("Google Tasks returned HTTP 500."))).toBe("failed");
+    expect(whyNoList(new TypeError("fetch failed"))).toBe("failed");
+  });
+
+  it("the note says how old they are, and what to do", () => {
+    expect(savedNote("expired", new Date("2026-12-26T12:00:00Z"), now)).toBe("Saved 3 days ago. Sign in again to update.");
+    expect(savedNote("failed", new Date("2026-12-29T10:00:00Z"), now)).toBe("Couldn't reach Google. Saved 2 hours ago.");
   });
 });

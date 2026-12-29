@@ -1,4 +1,4 @@
-// The saved copy of the user's open Google Tasks: what has to change in it, and how old it is.
+// The saved copy of the user's open Google Tasks: what has to change in it, how old it is, and why it is shown.
 // Pure (no clock, no Google, no database), so the tests can pick the tasks and the time.
 
 /** The only fields we save. Notes stay in Google. */
@@ -29,3 +29,15 @@ export function savedAgo(syncedAt: Date, now: Date): string {
   if (minutes < 24 * 60) return ago.format(-Math.floor(minutes / 60), "hour");
   return ago.format(-Math.floor(minutes / (24 * 60)), "day");
 }
+
+/** Why there is no list from Google: access has expired or was removed, or anything else (Google is down, too slow, no network). */
+export type NoList = "expired" | "failed";
+
+/** listOpenTasks and listEvents name the HTTP status in their error. 401 = Google no longer accepts the token. */
+export const whyNoList = (error: unknown): NoList => (String(error).includes("HTTP 401") ? "expired" : "failed");
+
+/** The line above saved tasks that couldn't be updated. */
+export const savedNote = (why: NoList, syncedAt: Date, now: Date): string =>
+  why === "expired"
+    ? `Saved ${savedAgo(syncedAt, now)}. Sign in again to update.`
+    : `Couldn't reach Google. Saved ${savedAgo(syncedAt, now)}.`;

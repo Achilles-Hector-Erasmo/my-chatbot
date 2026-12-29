@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer } from "@/mcp-server";
-import { listOpenTasks, listTasks } from "./tasks";
+import { listOpenTasks } from "./tasks";
 
 // Mostly reads tasks through the tasks_list tool with a fake fetch, so one test covers the reader and what Gemini gets from it.
 let client: Client;
@@ -122,20 +122,5 @@ describe("listOpenTasks", () => {
     googleReplies(200, page(0, 100, "p2"));
     fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
     await expect(listOpenTasks("t")).rejects.toThrow("fetch failed");
-  });
-});
-
-describe("listTasks for the home screen", () => {
-  it("can ask for up to 100 tasks with a latest due date", async () => {
-    googleReplies(200, { items: [] });
-    await listTasks("test-token", { limit: 100, dueMax: "2026-12-31" });
-
-    const [url] = fetchMock.mock.calls[0] as [URL];
-    expect(Object.fromEntries(url.searchParams)).toEqual({
-      maxResults: "100",
-      dueMax: "2026-12-31T00:00:00.000Z",
-      showCompleted: "false",
-      showHidden: "false",
-    });
   });
 });
