@@ -1,10 +1,11 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, notExists, sql } from "drizzle-orm";
 import { resolvePending } from "../ai/pending";
 import type { Beat } from "../ai/keep-alive";
 import { db } from "./index";
 import { isAlreadyAsked, isEmptyReply } from "../stream/retry";
-import { conversation, message, toolCall } from "./schema";
+import { compareTasks, type SavedTask } from "../today/sync";
+import { conversation, message, task, taskSync, toolCall, user } from "./schema";
 
 type ApprovalModeValue = (typeof conversation.$inferInsert)["approvalMode"];
 
@@ -281,4 +282,53 @@ export async function deleteConversation(userId: string, id: string) {
     .where(and(eq(conversation.id, id), eq(conversation.userId, userId)))
     .returning({ id: conversation.id });
   return deleted.length > 0;
+}
+
+/**
+ * The saved copy of the user's open tasks. syncedAt null = never saved, which isn't the same as no open tasks.
+ * now: the database's clock. Take it before asking Google and pass it to saveTasks, so a wrong clock on one machine doesn't matter.
+ */
+export async function getSavedTasks(userId: string) {
+  // From user, so there is always a row. One query: the tasks and their age belong together.
+  const rows = await db
+    .select({ now: sql`now()`.mapWith(taskSync.syncedAt), syncedAt: taskSync.syncedAt, id: task.googleId, title: task.title, due: task.due })
+    .from(user)
+    .leftJoin(taskSync, eq(taskSync.userId, user.id))
+    .leftJoin(task, eq(task.userId, user.id))
+    .where(eq(user.id, userId));
+  if (rows.length === 0) return null; // the user was deleted
+  const tasks = rows.flatMap(({ id, title, due }) => (id !== null && title !== null ? [{ id, title, due: due ?? undefined }] : []));
+  return { tasks, syncedAt: rows[0].syncedAt, now: rows[0].now };
+}
+
+/**
+ * Makes the copy equal to Google's list. Only call with the complete list: a task that isn't in it leaves the copy.
+ * readAt: when the read from Google began (now from getSavedTasks).
+ * false = a read that began later is already saved, so nothing changes. The first statement also locks the user's
+ * task_sync row until the end, so of two syncs at once the second one waits and then compares with the first one's result.
+ */
+export async function saveTasks(userId: string, fresh: SavedTask[], readAt: Date) {
+  return db.transaction(async (tx) => {
+    const newest = await tx
+      .insert(taskSync)
+      .values({ userId, syncedAt: readAt })
+      .onConflictDoUpdate({
+        target: taskSync.userId,
+        set: { syncedAt: sql`excluded.synced_at` },
+        setWhere: lt(taskSync.syncedAt, sql`excluded.synced_at`),
+      })
+      .returning({ userId: taskSync.userId });
+    if (newest.length === 0) return false;
+
+    const rows = await tx.select({ id: task.googleId, title: task.title, due: task.due }).from(task).where(eq(task.userId, userId));
+    const { save, remove } = compareTasks(rows.map((r) => ({ ...r, due: r.due ?? undefined })), fresh);
+    if (remove.length > 0) await tx.delete(task).where(and(eq(task.userId, userId), inArray(task.googleId, remove)));
+    if (save.length > 0) {
+      await tx
+        .insert(task)
+        .values(save.map((t) => ({ userId, googleId: t.id, title: t.title, due: t.due ?? null })))
+        .onConflictDoUpdate({ target: [task.userId, task.googleId], set: { title: sql`excluded.title`, due: sql`excluded.due` } });
+    }
+    return true;
+  });
 }

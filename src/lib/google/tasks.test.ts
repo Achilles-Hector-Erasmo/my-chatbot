@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer } from "@/mcp-server";
-import { listTasks } from "./tasks";
+import { listOpenTasks, listTasks } from "./tasks";
 
 // Mostly reads tasks through the tasks_list tool with a fake fetch, so one test covers the reader and what Gemini gets from it.
 let client: Client;
@@ -73,6 +73,55 @@ describe("tasks_list", () => {
       isError: true,
       content: [{ type: "text", text: `Google Tasks returned HTTP ${status}.` }],
     });
+  });
+});
+
+describe("listOpenTasks", () => {
+  const page = (from: number, count: number, nextPageToken?: string) => ({
+    items: Array.from({ length: count }, (_, i) => ({ id: `t${from + i}`, title: `Task ${from + i}`, status: "needsAction" })),
+    nextPageToken,
+  });
+
+  it("reads every page, with the user's token and one time limit for all of them", async () => {
+    const urls: string[] = [];
+    for (const body of [page(0, 100, "p2"), page(100, 100, "p3"), page(200, 5)]) {
+      fetchMock.mockImplementationOnce(async (url: URL) => {
+        urls.push(url.search);
+        return new Response(JSON.stringify(body));
+      });
+    }
+    const tasks = await listOpenTasks("test-token");
+
+    expect(tasks).toHaveLength(205);
+    expect(tasks[204]).toMatchObject({ id: "t204", title: "Task 204" });
+    const open = "?maxResults=100&showCompleted=false";
+    expect(urls).toEqual([open, `${open}&pageToken=p2`, `${open}&pageToken=p3`]);
+    const inits = fetchMock.mock.calls.map(([, init]) => init as RequestInit);
+    expect(inits[0].headers).toMatchObject({ Authorization: "Bearer test-token" });
+    expect(new Set(inits.map((i) => i.signal)).size).toBe(1);
+  });
+
+  it("a task on two pages is listed once, as last seen", async () => {
+    googleReplies(200, { items: [{ id: "a", title: "Old", status: "needsAction" }], nextPageToken: "p2" });
+    googleReplies(200, { items: [{ id: "a", title: "New", status: "needsAction" }] });
+    expect(await listOpenTasks("t")).toMatchObject([{ id: "a", title: "New" }]);
+  });
+
+  it("no open tasks → an empty list", async () => {
+    googleReplies(200, { kind: "tasks#tasks" });
+    expect(await listOpenTasks("t")).toEqual([]);
+  });
+
+  it.each([401, 500])("page 2 fails with %i → an error, never half a list", async (status) => {
+    googleReplies(200, page(0, 100, "p2"));
+    googleReplies(status);
+    await expect(listOpenTasks("t")).rejects.toThrow(`Google Tasks returned HTTP ${status}.`);
+  });
+
+  it("the connection drops on page 2 → an error, never half a list", async () => {
+    googleReplies(200, page(0, 100, "p2"));
+    fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
+    await expect(listOpenTasks("t")).rejects.toThrow("fetch failed");
   });
 });
 
